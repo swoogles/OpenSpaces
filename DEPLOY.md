@@ -81,3 +81,6 @@ and deploys the current working tree. `GET /api/version` reports the deployed co
 docker build --build-arg GIT_SHA=$(git rev-parse HEAD) -t sticky-icky .
 docker run --rm -p 8080:8080 --env-file deploy.env sticky-icky
 ```
+
+## Going back to Heroku
+See [ROLLBACK-HEROKU.md](ROLLBACK-HEROKU.md). `Procfile` and `system.properties` are kept for that.
