@@ -146,7 +146,11 @@ object PlaywrightE2ESpec extends ZIOSpecDefault:
               )
             }
           )(ctx => ZIO.attemptBlocking(ctx.close()).orDie)
-          page <- ZIO.attemptBlocking(context.newPage())
+          page <- ZIO.attemptBlocking {
+                    val p = context.newPage()
+                    p.setDefaultTimeout(30000) // fail a stuck browser call instead of hanging the suite
+                    p
+                  }
           result <- test(page)
         yield result
       }
@@ -254,11 +258,12 @@ object PlaywrightE2ESpec extends ZIOSpecDefault:
     test("static files are served") {
       withPage { page =>
         for
+          // Check the response itself: reading a multi-megabyte bundle back through page.content() can stall Playwright.
           response <- ZIO.attemptBlocking {
-            page.navigate(s"$baseUrl/client-fastopt.js")
-            page.content()
+            val r = page.navigate(s"$baseUrl/client-fastopt.js")
+            (r.status(), Option(r.headers().get("content-type")).getOrElse(""))
           }
-        yield assertTrue(response.nonEmpty)
+        yield assertTrue(response._1 == 200, response._2.contains("javascript"))
       }
     },
 
@@ -485,5 +490,5 @@ object PlaywrightE2ESpec extends ZIOSpecDefault:
     TestLayers.discussionRepositoryLayer,
     TestLayers.schedulingServiceLayer,
     RandomActionSpawner.layer(initialActive = false),
-  ) @@ TestAspect.sequential @@ TestAspect.withLiveClock @@
+  ) @@ TestAspect.sequential @@ TestAspect.withLiveClock @@ TestAspect.timeout(2.minutes) @@
     (if skipE2E then TestAspect.ignore else TestAspect.identity)
