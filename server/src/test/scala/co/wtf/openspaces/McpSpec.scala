@@ -1,0 +1,102 @@
+package co.wtf.openspaces
+
+import co.wtf.openspaces.auth.AdminConfig
+import co.wtf.openspaces.discussions.{Discussion, DiscussionState}
+import co.wtf.openspaces.github.GitHubTokenResolver
+import co.wtf.openspaces.mcp.OpenSpacesMcp
+import zio.*
+import zio.http.*
+import zio.json.*
+import zio.json.ast.Json
+import zio.test.*
+
+/** Drives the real `/mcp` routes with JSON-RPC requests. */
+object McpSpec extends ZIOSpecDefault:
+
+  private val slots = DiscussionState.example.slots
+  private val time  = slots.head.slots.head
+  private val slot  = RoomSlot(time.rooms.head, time.time)
+
+  private val scheduled =
+    Discussion(Topic.unsafeMake("Scheduled topic"), Person("alice"), TopicId(1), GlyphiconUtils.names(0), roomSlot = Some(slot))
+  private val unscheduled =
+    Discussion(Topic.unsafeMake("Unscheduled topic"), Person("bob"), TopicId(2), GlyphiconUtils.names(1), roomSlot = None)
+  private val state = DiscussionState(slots, Map(scheduled.id -> scheduled, unscheduled.id -> unscheduled))
+
+  private def rpc(method: String, params: Json.Obj = Json.Obj(), token: Option[String] = None) =
+    val body = Json.Obj("jsonrpc" -> Json.Str("2.0"), "id" -> Json.Num(1), "method" -> Json.Str(method), "params" -> params)
+    val request = Request
+      .post(URL(Path.root / "mcp"), Body.fromString(body.toJson))
+      .addHeader(Header.ContentType(MediaType.application.json))
+      .addHeader(Header.Accept(MediaType.application.json, MediaType.text.`event-stream`))
+      .addHeader(Header.Custom("MCP-Protocol-Version", "2025-11-25"))
+    val withAuth = token.fold(request)(t => request.addHeader(Header.Authorization.Bearer(t)))
+    for
+      response <- OpenSpacesMcp.routes.runZIO(withAuth)
+      text     <- response.body.asString
+      json     <- ZIO.fromEither(text.fromJson[Json]).mapError(e => new Exception(s"$e: $text"))
+    yield json
+
+  private def field(json: Json, path: String*): Option[Json] =
+    path.foldLeft(Option(json))((acc, key) => acc.flatMap(_.asObject).flatMap(_.get(key)))
+
+  private def errorCode(json: Json): Option[BigDecimal] =
+    field(json, "error", "code").flatMap(_.asNumber).map(_.value)
+
+  private def callTool(name: String, args: Json.Obj, token: String) =
+    rpc("tools/call", Json.Obj("name" -> Json.Str(name), "arguments" -> args), Some(token))
+
+  override def spec = suite("MCP server")(
+    test("initialize works without a token, so clients can discover the server") {
+      for json <- rpc("initialize", Json.Obj(
+          "protocolVersion" -> Json.Str("2025-11-25"),
+          "capabilities"    -> Json.Obj(),
+          "clientInfo"      -> Json.Obj("name" -> Json.Str("spec"), "version" -> Json.Str("1")),
+        ))
+      yield assertTrue(field(json, "result", "serverInfo", "name").contains(Json.Str("openspaces")))
+    },
+    test("tools/list without a token is refused") {
+      for json <- rpc("tools/list")
+      yield assertTrue(errorCode(json).contains(BigDecimal(-32001)))
+    },
+    test("an unknown token, and a token for a user awaiting approval, are refused") {
+      for
+        bogus   <- rpc("tools/list", token = Some("not-a-github-token"))
+        pending <- rpc("tools/list", token = Some("test_token_pendingperson"))
+      yield assertTrue(errorCode(bogus).contains(BigDecimal(-32001)), errorCode(pending).contains(BigDecimal(-32001)))
+    },
+    test("an approved user sees the read-only tools") {
+      for json <- rpc("tools/list", token = Some("test_token_alice"))
+      yield
+        val names = field(json, "result", "tools").flatMap(_.asArray).toList.flatten.flatMap(t => field(t, "name")).collect { case Json.Str(n) => n }
+        assertTrue(names.toSet == Set("list_topics", "get_schedule", "list_activities", "list_lightning_talks", "list_hackathon_projects"))
+    },
+    test("list_topics filters by scheduled and reports the room") {
+      for
+        json <- callTool("list_topics", Json.Obj("scheduled" -> Json.Bool(true)), "test_token_boss")
+        topics = field(json, "result", "structuredContent", "topics").flatMap(_.asArray).toList.flatten
+      yield assertTrue(
+        topics.size == 1,
+        field(topics.head, "title").contains(Json.Str("Scheduled topic")),
+        field(topics.head, "scheduledAt", "room").contains(Json.Str(slot.room.name)),
+      )
+    },
+    test("get_schedule puts the topic in its room and leaves the others empty") {
+      val schedule = OpenSpacesMcp.schedule(state, day = Some(slot.timeSlot.startTime.toLocalDate.toString))
+      val firstTime = schedule.days.head.times.find(_.start == slot.timeSlot.startTime.toLocalTime.toString).get
+      assertTrue(
+        schedule.days.size == 1,
+        firstTime.rooms.find(_.room == slot.room.name).flatMap(_.topic).contains("Scheduled topic"),
+        firstTime.rooms.count(_.topic.isDefined) == 1,
+      )
+    },
+  ).provideShared(
+    InMemoryDiscussionDb.storeLayer(state),
+    TestLayers.activityServiceLayer,
+    TestLayers.lightningTalkServiceLayer,
+    TestLayers.hackathonProjectServiceLayer,
+    TestLayers.userRepositoryLayer, // usernames starting with "pending" are not approved
+    GitHubTokenResolver.testLayer,  // test_token_<login> resolves to <login>
+    ZLayer.succeed(AdminConfig(Set("boss"), "access-requests")),
+    Scope.default,
+  )

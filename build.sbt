@@ -145,6 +145,7 @@ lazy val server = (project in file("server"))
       "dev.zio" %% "zio-direct" % "1.0.0-RC7",
       "dev.zio" %%% "zio-http-testkit" % "3.12.0",
       "dev.zio" %% "zio-logging" % "2.5.3",
+      "com.jamesward" %% "zio-http-mcp" % "0.16.2",
       // Database
       "com.augustnagro" %% "magnum" % "1.3.0",
       "org.postgresql" % "postgresql" % "42.7.4",

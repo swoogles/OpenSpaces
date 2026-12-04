@@ -72,7 +72,8 @@ object Backend extends ZIOAppDefault {
       // Slack OAuth routes are optional - only available if SLACK_CLIENT_ID is configured
       val slackOAuthRoutes =
         ZIO.serviceWith[Option[SlackOAuthRoutes]](_.map(_.routes).getOrElse(Routes.empty)).run
-      val allRoutes = statefulRoutes ++ socketRoutes ++ randomActionRoutes ++ authRoutes ++ slackOAuthRoutes ++ swaggerRoutes
+      val allRoutes = statefulRoutes ++ socketRoutes ++ randomActionRoutes ++ authRoutes ++ slackOAuthRoutes ++ swaggerRoutes ++
+        co.wtf.openspaces.mcp.OpenSpacesMcp.routes
 
       // Start the random action spawner (runs in background, controlled via admin API)
       ZIO.serviceWithZIO[RandomActionSpawner](_.startSpawningRandomActions).run

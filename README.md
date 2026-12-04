@@ -9,6 +9,21 @@ To run this locally:
 
 Production deployment (Fly.io + Neon): see [DEPLOY.md](DEPLOY.md). To move back to Heroku: [ROLLBACK-HEROKU.md](ROLLBACK-HEROKU.md).
 
+### MCP server (read-only)
+
+`/mcp` serves an MCP server ([zio-http-mcp](https://github.com/jamesward/zio-http-mcp)) so an
+assistant can answer questions about the event. Its tools are `list_topics`, `get_schedule`,
+`list_activities`, `list_lightning_talks` and `list_hackathon_projects`; none of them change data.
+Code: `server/src/main/scala/co/wtf/openspaces/mcp/OpenSpacesMcp.scala`.
+
+Auth is a GitHub token belonging to someone who has logged in to the app and been approved,
+or an admin. A fine-grained personal access token with no permissions is enough: the server
+only uses it to look up who you are. Connect Claude Code with:
+
+```bash
+claude mcp add --transport http openspaces https://open-spaces.fly.dev/mcp --header "Authorization: Bearer $GITHUB_TOKEN"
+```
+
 ---
 
 Desirable Characteristics of the stickies
