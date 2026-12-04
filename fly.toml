@@ -1,0 +1,38 @@
+# Fly.io config for StickyIcky (OpenSpaces). First-time setup: scripts/fly-setup.sh
+# Docs: https://fly.io/docs/reference/configuration/
+
+app = "open-spaces"        # scripts/fly-setup.sh rewrites this if you pick another name
+primary_region = "den"     # Denver
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "8080"
+  # APP_BASE_URL, DATABASE_URL, GitHub/Slack credentials are Fly secrets (see deploy.env.example)
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Exactly one always-on machine: WebSocket sessions, location sharing and the
+  # auto-scheduler live in this process's memory. Do not let Fly stop it or add more.
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "connections"
+    soft_limit = 800
+    hard_limit = 1000
+
+  [[http_service.checks]]
+    grace_period = "60s"   # JVM startup + Flyway migrations (+ a sleeping Neon waking up)
+    interval = "30s"
+    timeout = "5s"
+    method = "GET"
+    path = "/api/version"
+
+[[vm]]
+  memory = "512mb"
+  cpu_kind = "shared"
+  cpus = 1

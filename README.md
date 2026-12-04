@@ -7,6 +7,8 @@ To run this locally:
 ~server/reStart
 ```
 
+Production deployment (Fly.io + Neon): see [DEPLOY.md](DEPLOY.md).
+
 ---
 
 Desirable Characteristics of the stickies

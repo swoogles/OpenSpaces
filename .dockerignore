@@ -1,0 +1,20 @@
+# Keep secrets and local build output out of the image build context.
+.env
+.env.*
+deploy.env
+project/zecret
+project/travis-deploy-key
+project/secrets.tar.xz
+
+**/target
+project/project
+**/metals.sbt
+.bloop
+.bsp
+.metals
+.idea
+.git
+test-output
+server/src/main/resources/public/client-fastopt.js
+server/src/main/resources/public/client-fastopt.js.map
+server/src/main/resources/public/sw.js
