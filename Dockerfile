@@ -4,7 +4,7 @@
 
 # ---- Build: compile the Scala.js client + service worker and stage the server ----
 FROM eclipse-temurin:21-jdk AS builder
-ARG SBT_VERSION=1.10.10
+ARG SBT_VERSION=1.11.7
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
  && curl -fsSL "https://github.com/sbt/sbt/releases/download/v${SBT_VERSION}/sbt-${SBT_VERSION}.tgz" \
     | tar xz -C /usr/local \
