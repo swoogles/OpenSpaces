@@ -567,7 +567,7 @@ case class SessionService(
 
     refreshLoop.repeat(Schedule.fixed(interval)).unit.fork
 
-  /** Start a lightweight websocket heartbeat so Heroku does not close idle sockets. */
+  /** Start a lightweight websocket heartbeat so hosting proxies do not close idle sockets. */
   def startWebSocketKeepAlive(interval: Duration = 25.seconds): Task[Fiber.Runtime[Throwable, Unit]] =
     (ZIO.sleep(interval) *>
       channelRegistry.get.flatMap(reg =>

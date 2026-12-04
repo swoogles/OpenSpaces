@@ -84,7 +84,7 @@ object Backend extends ZIOAppDefault {
       // 5-minute interval to stay well within Slack rate limits
       ZIO.serviceWithZIO[SessionService](_.startSlackReplyCountRefresh(interval = 5.minutes)).run
 
-      // Keep websocket connections active so Heroku does not drop them for idleness.
+      // Keep websocket connections active so proxies (Fly, Heroku) do not drop them for idleness.
       ZIO.serviceWithZIO[SessionService](_.startWebSocketKeepAlive(interval = 25.seconds)).run
 
       // Start location sharing expiration check (every 10 minutes)
@@ -118,8 +118,7 @@ object Backend extends ZIOAppDefault {
       TicketRoutesApp.layer,
       // Database layers
       DbConfig.layer,
-      DataSourceLive.layer,
-      FlywayMigration.layer,
+      DataSourceLive.layer, // runs Flyway migrations before any repository uses it
       UserRepository.layer,
       RoomRepository.layer,
       TimeSlotRepository.layer,

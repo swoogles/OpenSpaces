@@ -109,8 +109,11 @@ case class RandomActionSpawner(
     Routes(
       // Version endpoint - returns deployed commit hash
       versionGet.implement { _ =>
-        val version = sys.env.getOrElse("HEROKU_SLUG_COMMIT",
-                      sys.env.getOrElse("SOURCE_VERSION", "dev"))
+        // GIT_SHA is baked into the Docker image at build time; the others are legacy Heroku names.
+        val version = List("GIT_SHA", "HEROKU_SLUG_COMMIT", "SOURCE_VERSION")
+          .flatMap(sys.env.get)
+          .find(_.nonEmpty)
+          .getOrElse("dev")
         ZIO.succeed(VersionInfo(version))
       },
 
