@@ -71,15 +71,15 @@ object Backend extends ZIOAppDefault {
         ZIO.serviceWith[RandomActionSpawner](_.routes).run
       val authRoutes =
         ZIO.serviceWith[AuthRoutes](_.routes).run
-      val scheduleEvents =
-        ZIO.service[co.wtf.openspaces.mcp.ScheduleEvents].run
+      val mcpEvents =
+        ZIO.service[co.wtf.openspaces.mcp.ScheduleEvents.Extension].run
       val mcpOAuth =
         ZIO.service[co.wtf.openspaces.mcp.oauth.McpOAuth].run
       // Slack OAuth routes are optional - only available if SLACK_CLIENT_ID is configured
       val slackOAuthRoutes =
         ZIO.serviceWith[Option[SlackOAuthRoutes]](_.map(_.routes).getOrElse(Routes.empty)).run
       val allRoutes = statefulRoutes ++ socketRoutes ++ randomActionRoutes ++ authRoutes ++ slackOAuthRoutes ++ swaggerRoutes ++
-        co.wtf.openspaces.mcp.OpenSpacesMcp.routes(publicUrl, mcpOAuth, Some(scheduleEvents.extension))
+        co.wtf.openspaces.mcp.OpenSpacesMcp.routes(publicUrl, mcpOAuth, Some(mcpEvents.value))
 
       // Start the random action spawner (runs in background, controlled via admin API)
       ZIO.serviceWithZIO[RandomActionSpawner](_.startSpawningRandomActions).run
@@ -133,6 +133,8 @@ object Backend extends ZIOAppDefault {
       co.wtf.openspaces.github.GitHubTokenResolver.layer,
       co.wtf.openspaces.weather.WeatherService.layer,
       co.wtf.openspaces.mcp.ScheduleEvents.layer,
+      co.wtf.openspaces.mcp.InMemoryWebhookStore.layer,
+      co.wtf.openspaces.mcp.ScheduleEvents.extensionLayer(),
       co.wtf.openspaces.mcp.oauth.GitHubLogin.live,
       co.wtf.openspaces.mcp.oauth.McpOAuth.layer(publicUrl),
       EventRepository.layer,

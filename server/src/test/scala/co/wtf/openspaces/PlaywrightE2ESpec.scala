@@ -109,7 +109,7 @@ object PlaywrightE2ESpec extends ZIOSpecDefault:
         )
 
         // Combine all routes: static files + test auth + WebSocket + ticket
-        mcpRoutes = co.wtf.openspaces.mcp.OpenSpacesMcp.routes(baseUrl, mcpOAuth, Some(scheduleEvents.extension)).provideEnvironment(mcpEnv)
+        mcpRoutes = co.wtf.openspaces.mcp.OpenSpacesMcp.routes(baseUrl, mcpOAuth, Some(scheduleEvents.pollAndPush)).provideEnvironment(mcpEnv)
         allRoutes = StaticFileRoutes.routes ++ testAuthRoute ++ socketApp.socketRoutes ++ ticketRoutesApp.routes ++ mcpRoutes
 
         // Start server

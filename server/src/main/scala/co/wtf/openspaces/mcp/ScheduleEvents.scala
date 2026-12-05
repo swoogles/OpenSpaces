@@ -24,8 +24,9 @@ final class ScheduleEvents(
 ):
   import ScheduleEvents.*
 
-  val extension: McpExtensions[Any] =
-    McpEvents(
+  /** The event types, each served from its buffer. */
+  val handlers: List[McpEventHandler[Any]] =
+    List(
       McpEvent("topic.schedule_changed")
         .description("A topic got a room and time, moved, or was taken off the schedule. Filter by topic ids to follow some.")
         .buffered[TopicFilter, TopicScheduleChanged](scheduleChanged, (filter, event, _) =>
@@ -37,7 +38,17 @@ final class ScheduleEvents(
       McpEvent("activity.created")
         .description("Someone created a social activity.")
         .buffered(activityCreated),
-    ).fold(e => throw IllegalStateException(e.toString), identity)
+    )
+
+  /** Poll and push delivery only (no webhooks). */
+  def pollAndPush: McpExtensions[Any] =
+    McpEvents(handlers*).fold(e => throw IllegalStateException(e.toString), identity)
+
+  /** Poll, push and webhook delivery. Webhook subscriptions belong to the signed-in caller and live
+    * in `McpWebhookStore`; their deliveries run in the given scope.
+    */
+  def withWebhooks(config: McpWebhookConfig): ZIO[McpWebhookStore & Scope, Nothing, McpExtensions[Any]] =
+    McpEvents.withWebhooks(config)(handlers*).orDieWith(e => IllegalStateException(e.toString))
 
   def emit(changes: Changes): UIO[Unit] =
     ZIO.foreachDiscard(changes.scheduleChanged)(e => scheduleChanged.emit(e, Some(e.eventId))) *>
@@ -116,14 +127,31 @@ object ScheduleEvents:
       activities  <- ZIO.serviceWithZIO[ActivityService](_.snapshot)
     yield Snapshot(discussions, activities)
 
+  def make: UIO[ScheduleEvents] =
+    for
+      scheduleChanged <- McpEventBuffer.make[TopicScheduleChanged](maxAge = 1.hour)
+      proposed        <- McpEventBuffer.make[TopicProposed](maxAge = 1.hour)
+      activities      <- McpEventBuffer.make[ActivityCreated](maxAge = 1.hour)
+    yield ScheduleEvents(scheduleChanged, proposed, activities)
+
+  /** How the app delivers webhooks: to public `https` URLs only (the library's SSRF guard), with the
+    * workarounds known clients need (ChatGPT's dialect among them). Subscriptions last up to an hour
+    * between refreshes, since the store is in memory: after a deploy, clients resubscribe.
+    */
+  val webhookConfig: McpWebhookConfig =
+    McpWebhookConfig(maxTtl = 1.hour, compatibility = McpEventsCompatibility.KnownClients)
+
+  /** The events extension, poll, push and webhooks, as the MCP routes take it. */
+  final case class Extension(value: McpExtensions[Any])
+
+  def extensionLayer(config: McpWebhookConfig = webhookConfig): ZLayer[ScheduleEvents & McpWebhookStore, Nothing, Extension] =
+    ZLayer.scoped(ZIO.serviceWithZIO[ScheduleEvents](_.withWebhooks(config)).map(Extension(_)))
+
   /** Buffers an hour of events, and follows the server's updates for as long as the app runs. */
   val layer: ZLayer[SessionService & DiscussionStore & ActivityService, Nothing, ScheduleEvents] =
     ZLayer.scoped:
       for
-        scheduleChanged <- McpEventBuffer.make[TopicScheduleChanged](maxAge = 1.hour)
-        proposed        <- McpEventBuffer.make[TopicProposed](maxAge = 1.hour)
-        activities      <- McpEventBuffer.make[ActivityCreated](maxAge = 1.hour)
-        events           = ScheduleEvents(scheduleChanged, proposed, activities)
+        events          <- make
         last            <- snapshot.flatMap(Ref.make)
         session         <- ZIO.service[SessionService]
         env             <- ZIO.environment[DiscussionStore & ActivityService]

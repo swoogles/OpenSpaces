@@ -4,7 +4,7 @@ import co.wtf.openspaces.activities.ActivityState
 import co.wtf.openspaces.auth.AdminConfig
 import co.wtf.openspaces.discussions.{Discussion, DiscussionState}
 import co.wtf.openspaces.github.GitHubTokenResolver
-import co.wtf.openspaces.mcp.{OpenSpacesMcp, ScheduleEvents}
+import co.wtf.openspaces.mcp.{InMemoryWebhookStore, OpenSpacesMcp, ScheduleEvents}
 import co.wtf.openspaces.mcp.oauth.{GitHubLogin, McpOAuth}
 import co.wtf.openspaces.mcp.ScheduleEvents.*
 import co.wtf.openspaces.weather.WeatherService
@@ -13,6 +13,7 @@ import com.jamesward.ziohttp.mcp.client.{McpClientConfig, McpEventsClient}
 import neotype.unwrap
 import zio.*
 import zio.http.*
+import zio.json.*
 import zio.json.ast.Json
 import zio.test.*
 
@@ -28,6 +29,25 @@ object ScheduleEventsSpec extends ZIOSpecDefault:
 
   private def snapshot(topics: Discussion*) =
     Snapshot(DiscussionState(slots, topics.map(t => t.id -> t).toMap), ActivityState.empty)
+
+  /** A 2026-07-28 request, as an events client sends one, signed in as alice (a GitHub token). */
+  private def modernCall(port: Int, method: String, name: String, params: Json.Obj): ZIO[Client, Throwable, Json.Obj] =
+    val meta = Json.Obj(
+      McpMeta.ProtocolVersion    -> Json.Str("2026-07-28"),
+      McpMeta.ClientCapabilities -> Json.Obj("extensions" -> Json.Obj(McpEvents.Id.value -> Json.Obj())),
+    )
+    val body = Json.Obj("jsonrpc" -> Json.Str("2.0"), "id" -> Json.Num(7), "method" -> Json.Str(method), "params" -> Json.Obj(params.fields :+ ("_meta" -> meta)))
+    ZIO.scoped(
+      ZClient.batched(
+        Request.post(URL.decode(s"http://127.0.0.1:$port/mcp").toOption.get, Body.fromString(body.toJson))
+          .addHeader(Header.ContentType(MediaType.application.json))
+          .addHeader("accept", "application/json, text/event-stream")
+          .addHeader(Negotiation.ProtocolVersionHeader, "2026-07-28")
+          .addHeader(Negotiation.MethodHeader, method)
+          .addHeader(Negotiation.NameHeader, name)
+          .addHeader(Header.Authorization.Bearer("test_token_alice")),
+      ).flatMap(_.body.asString).flatMap(s => ZIO.fromEither(s.fromJson[Json.Obj]).mapError(e => Exception(s"$e: $s"))),
+    )
 
   override def spec = suite("ScheduleEvents")(
     suite("comparing snapshots")(
@@ -63,6 +83,63 @@ object ScheduleEventsSpec extends ZIOSpecDefault:
         assertTrue(a.eventId == b.eventId, a.eventId.startsWith("topic-1-"))
       },
     ),
+    test("a signed-in client subscribes a webhook; it is verified, then gets signed, filtered deliveries") {
+      val secret = "whsec_" + java.util.Base64.getEncoder.encodeToString(Array.fill(32)(7.toByte))
+      for
+        received <- Queue.unbounded[(Map[String, String], String)]
+        receiver  = Routes(Method.POST / "hooks" -> handler { (request: Request) =>
+                      for
+                        body <- request.body.asString.orDie
+                        _    <- received.offer((request.headers.toList.map(h => h.headerName.toLowerCase -> h.renderedValue).toMap, body))
+                        json  = body.fromJson[Json.Obj].toOption.get
+                      yield
+                        if json.get("type").flatMap(_.asString).contains("verification") then
+                          Response.json(Json.Obj("challenge" -> json.get("challenge").get).toJson) // echo, as the spec asks
+                        else Response.ok
+                    })
+        events   <- ScheduleEvents.make
+        ext      <- events.withWebhooks(ScheduleEvents.webhookConfig.copy(targets = McpWebhookTargets.unrestricted))
+        oauth    <- ZIO.serviceWithZIO[Client](c => McpOAuth.make("https://openspaces.test", ("k" * 40).getBytes, GitHubLogin.test("alice"), c))
+        env      <- ZIO.environment[OpenSpacesMcp.Env]
+        port     <- Server.install(OpenSpacesMcp.routes("https://openspaces.test", oauth, Some(ext)).provideEnvironment(env) ++ receiver)
+        hook      = s"http://127.0.0.1:$port/hooks"
+        result   <- modernCall(port, "events/subscribe", "topic.schedule_changed", Json.Obj(
+                      "name"      -> Json.Str("topic.schedule_changed"),
+                      "arguments" -> Json.Obj("topicIds" -> Json.Arr(Json.Num(2))),
+                      "delivery"  -> Json.Obj("mode" -> Json.Str("webhook"), "url" -> Json.Str(hook), "secret" -> Json.Str(secret)),
+                    ))
+        verify   <- received.take.timeoutFail(new Exception("no verification POST"))(5.seconds)
+        _        <- events.emit(changes(snapshot(topic(1, None), topic(2, None)), snapshot(topic(1, Some(king)), topic(2, Some(other)))))
+        delivery <- received.take.timeoutFail(new Exception("no event delivery"))(10.seconds)
+        extra    <- received.take.timeout(1.second) // topic 1 is filtered out
+      yield
+        val (headers, body) = delivery
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        mac.init(javax.crypto.spec.SecretKeySpec(java.util.Base64.getDecoder.decode(secret.drop("whsec_".length)), "HmacSHA256"))
+        val expected = "v1," + java.util.Base64.getEncoder.encodeToString(
+          mac.doFinal(s"${headers("webhook-id")}.${headers("webhook-timestamp")}.$body".getBytes("UTF-8")))
+        val data = body.fromJson[Json.Obj].toOption.flatMap(_.get("data")).flatMap(_.asObject)
+        assertTrue(
+          result.get("result").flatMap(_.asObject).flatMap(_.get("id")).isDefined,
+          verify._2.contains("\"verification\""),
+          headers("webhook-signature").split(' ').contains(expected), // signed with the subscriber's secret
+          data.flatMap(_.get("topicId")).contains(Json.Num(2)),
+          extra.isEmpty,
+        )
+    }.provide(
+      Server.defaultWith(_.port(0)),
+      Client.default,
+      Scope.default,
+      InMemoryWebhookStore.layer,
+      InMemoryDiscussionDb.storeLayer(DiscussionState(slots, Map.empty)),
+      TestLayers.activityServiceLayer,
+      TestLayers.lightningTalkServiceLayer,
+      TestLayers.hackathonProjectServiceLayer,
+      TestLayers.userRepositoryLayer,
+      GitHubTokenResolver.testLayer,
+      ZLayer.succeed(AdminConfig(Set.empty, "access-requests")),
+      ZLayer.succeed[WeatherService]((_, _) => ZIO.succeed(Nil)),
+    ) @@ TestAspect.withLiveClock,
     test("subscribers get events over HTTP, filtered by topic id, with GitHub-token auth") {
       for
         scheduleBuf <- McpEventBuffer.make[TopicScheduleChanged]()
@@ -71,7 +148,7 @@ object ScheduleEventsSpec extends ZIOSpecDefault:
         events       = ScheduleEvents(scheduleBuf, proposedBuf, activityBuf)
         env         <- ZIO.environment[OpenSpacesMcp.Env]
         oauth       <- ZIO.serviceWithZIO[Client](c => McpOAuth.make("https://openspaces.test", ("k" * 40).getBytes, GitHubLogin.test("alice"), c))
-        port        <- Server.install(OpenSpacesMcp.routes("https://openspaces.test", oauth, Some(events.extension)).provideEnvironment(env))
+        port        <- Server.install(OpenSpacesMcp.routes("https://openspaces.test", oauth, Some(events.pollAndPush)).provideEnvironment(env))
         client      <- McpEventsClient.connect(
                          McpClientConfig(s"http://127.0.0.1:$port/mcp", headers = Headers(Header.Authorization.Bearer("test_token_alice"))),
                        )

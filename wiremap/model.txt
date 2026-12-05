@@ -1,15 +1,19 @@
 service open-spaces on scala {
   call api.github.com
   call api.open-meteo.com
+  call client-id
   call github.com
   call slack.com
+  call webhook-url
   write database-url
 }
 store database-url on postgres outside
 external api.github.com outside
 external api.open-meteo.com outside
+external client-id outside
 external github.com outside
 external slack.com outside
+external webhook-url outside
 actor operator {
   call open-spaces
 }
