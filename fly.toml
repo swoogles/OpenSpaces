@@ -2,7 +2,7 @@
 # Docs: https://fly.io/docs/reference/configuration/
 
 app = "openspaces"        # scripts/fly-setup.sh rewrites this if you pick another name
-primary_region = "den"     # Denver
+primary_region = "sjc"     # San Jose: nearest to Neon aws-us-west-2 (den is deprecated on Fly)
 
 [build]
   dockerfile = "Dockerfile"
