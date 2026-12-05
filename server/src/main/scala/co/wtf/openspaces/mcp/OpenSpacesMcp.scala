@@ -1,12 +1,14 @@
 package co.wtf.openspaces.mcp
 
-import co.wtf.openspaces.activities.ActivityService
+import co.wtf.openspaces.Person
+import co.wtf.openspaces.activities.{Activity, ActivityService}
 import co.wtf.openspaces.auth.AdminConfig
 import co.wtf.openspaces.db.UserRepository
 import co.wtf.openspaces.discussions.{Discussion, DiscussionState, DiscussionStore, VotePosition}
 import co.wtf.openspaces.github.GitHubTokenResolver
-import co.wtf.openspaces.hackathon.HackathonProjectService
+import co.wtf.openspaces.hackathon.{HackathonProject, HackathonProjectService}
 import co.wtf.openspaces.lightning_talks.LightningTalkService
+import co.wtf.openspaces.lighting_talks.{LightningTalkProposal, LightningTalkState}
 import com.jamesward.ziohttp.mcp.*
 import com.jamesward.ziohttp.mcp.auth.StaticBearer
 import neotype.unwrap
@@ -21,9 +23,18 @@ import zio.schema.annotation.description
   *
   * Callers authenticate with a GitHub token (`Authorization: Bearer <token>`), the same kind the
   * web client uses. The token must belong to an approved user or an admin, like the WebSocket.
+  * Tools that answer "my ..." questions read the caller's login from [[caller]].
   * No tool changes data.
   */
 object OpenSpacesMcp:
+
+  /** The person whose token is on the current request, for tools that answer "my ..." questions.
+    * zio-http-mcp only fills in `ctx.principal` in OAuth mode (`.auth(...)`), which GitHub tokens
+    * don't fit, so the routes resolve the token themselves and set this for the request.
+    */
+  // Defined first: the tools below use it while the object initializes.
+  val caller: FiberRef[Option[Person]] =
+    Unsafe.unsafe(implicit unsafe => FiberRef.unsafe.make(Option.empty[Person]))
 
   // ---- Outputs: flat views of the shared state, shaped for an LLM rather than the UI ----
 
@@ -57,11 +68,29 @@ object OpenSpacesMcp:
   case class ProjectView(title: String, owner: String, members: List[String], slackThreadUrl: Option[String]) derives Schema
   case class Projects(projects: List[ProjectView]) derives Schema
 
+  case class MySchedule(
+    @description("The caller's GitHub login.")
+    you: String,
+    @description("Topics you facilitate.")
+    facilitating: List[TopicView],
+    @description("Other topics you voted Interested in.")
+    interestedIn: List[TopicView],
+    @description("Activities you created or joined.")
+    activities: List[ActivityView],
+    lightningTalk: Option[LightningTalkView],
+    hackathonProject: Option[ProjectView],
+  ) derives Schema
+
   // ---- Inputs ----
 
   case class TopicFilter(
     @description("Only topics with a room and time (true), only unscheduled ones (false), or all (omit).")
     scheduled: Option[Boolean],
+  ) derives Schema
+
+  case class TopicQuery(
+    @description("Words to look for in topic titles and facilitator names, e.g. \"kubernetes testing\". Every word must match; case is ignored.")
+    query: String,
   ) derives Schema
 
   case class DayFilter(
@@ -100,6 +129,46 @@ object OpenSpacesMcp:
         .map(topicView),
     )
 
+  /** Topics whose title or facilitator contains every word of `query`, ignoring case. */
+  def findTopics(state: DiscussionState, query: String): Topics =
+    val words = query.toLowerCase.split("\\s+").filter(_.nonEmpty).toList
+    val sorted = topics(state, scheduled = None).topics
+    Topics(sorted.filter(t => words.forall(w => s"${t.title} ${t.facilitator}".toLowerCase.contains(w))))
+
+  private def activityView(a: Activity): ActivityView =
+    ActivityView(a.descriptionText, a.creatorName, a.eventTime.toString, a.members.map(_.person.unwrap), a.slackThreadUrl)
+
+  private def talkView(p: LightningTalkProposal): LightningTalkView =
+    LightningTalkView(p.speakerName, p.assignment.map(_.night.toString), p.assignment.map(_.slot.unwrap), p.slackThreadUrl)
+
+  private def projectView(p: HackathonProject): ProjectView =
+    ProjectView(p.title.unwrap, p.ownerDisplayName.getOrElse(p.owner.unwrap), p.members.map(_.person.unwrap), p.slackThreadUrl)
+
+  /** Everything `person` is part of, in time order where there is a time. */
+  def mySchedule(
+    person: Person,
+    discussions: DiscussionState,
+    activities: co.wtf.openspaces.activities.ActivityState,
+    talks: LightningTalkState,
+    projects: co.wtf.openspaces.hackathon.HackathonProjectState,
+  ): MySchedule =
+    val all = discussions.data.values.toList
+      .sortBy(d => (d.roomSlot.map(_.timeSlot.startTime.toString).getOrElse("~"), d.id.unwrap))
+    val (facilitating, others) = all.partition(_.facilitator == person)
+    MySchedule(
+      you = person.unwrap,
+      facilitating = facilitating.map(topicView),
+      interestedIn = others
+        .filter(_.interestedParties.exists(f => f.voter == person && f.position == VotePosition.Interested))
+        .map(topicView),
+      activities = activities.activities.values.toList
+        .filter(a => a.creator == person || a.hasMember(person))
+        .sortBy(_.eventTime.toString)
+        .map(activityView),
+      lightningTalk = talks.proposalForSpeaker(person).map(talkView),
+      hackathonProject = projects.personCurrentProject(person).map(projectView),
+    )
+
   def schedule(state: DiscussionState, day: Option[String]): Schedule =
     val byRoomSlot = state.data.values.flatMap(d => d.roomSlot.map(_ -> d)).toMap
     Schedule(
@@ -136,6 +205,27 @@ object OpenSpacesMcp:
       .handle[DiscussionStore, Nothing, TopicFilter, Topics]: filter =>
         ZIO.serviceWithZIO[DiscussionStore](_.snapshot).map(topics(_, filter.scheduled))
 
+  val findTopicsTool =
+    readOnlyTool("find_topics")
+      .description("Search topics by words in the title or facilitator name. Cheaper than list_topics for a specific subject.")
+      .handle[DiscussionStore, Nothing, TopicQuery, Topics]: q =>
+        ZIO.serviceWithZIO[DiscussionStore](_.snapshot).map(findTopics(_, q.query))
+
+  val getMySchedule =
+    readOnlyTool("my_schedule")
+      .description(
+        "Everything the signed-in user (the owner of the GitHub token) is part of: topics they facilitate, " +
+          "topics they voted Interested in, activities, their lightning talk and hackathon project.",
+      )
+      .handle[DiscussionStore & ActivityService & LightningTalkService & HackathonProjectService, ToolError, MySchedule]:
+        for
+          person      <- caller.get.someOrFail(ToolError("No signed-in user for this request."))
+          discussions <- ZIO.serviceWithZIO[DiscussionStore](_.snapshot)
+          activities  <- ZIO.serviceWithZIO[ActivityService](_.snapshot)
+          talks       <- ZIO.serviceWithZIO[LightningTalkService](_.snapshot)
+          projects    <- ZIO.serviceWithZIO[HackathonProjectService](_.snapshot)
+        yield mySchedule(person, discussions, activities, talks, projects)
+
   val getSchedule =
     readOnlyTool("get_schedule")
       .description("The open-space schedule grid: every day, time slot and room, with the topic in each room if any.")
@@ -150,7 +240,7 @@ object OpenSpacesMcp:
           Activities(
             state.activities.values.toList
               .sortBy(_.eventTime.toString)
-              .map(a => ActivityView(a.descriptionText, a.creatorName, a.eventTime.toString, a.members.map(_.person.unwrap), a.slackThreadUrl)),
+              .map(activityView),
           )
 
   val listLightningTalks =
@@ -161,7 +251,7 @@ object OpenSpacesMcp:
           LightningTalks(
             state.proposals.values.toList
               .sortBy(p => (p.assignment.map(_.night.ordinal).getOrElse(Int.MaxValue), p.assignment.map(_.slot.unwrap).getOrElse(0)))
-              .map(p => LightningTalkView(p.speakerName, p.assignment.map(_.night.toString), p.assignment.map(_.slot.unwrap), p.slackThreadUrl)),
+              .map(talkView),
           )
 
   val listHackathonProjects =
@@ -172,7 +262,7 @@ object OpenSpacesMcp:
           Projects(
             state.projects.values.toList
               .sortBy(_.createdAtEpochMs)
-              .map(p => ProjectView(p.title.unwrap, p.ownerDisplayName.getOrElse(p.owner.unwrap), p.members.map(_.person.unwrap), p.slackThreadUrl)),
+              .map(projectView),
           )
 
   val server =
@@ -180,8 +270,11 @@ object OpenSpacesMcp:
       .instructions(
         "Read-only view of an open-space unconference: proposed discussion topics and their votes, " +
           "the room/time schedule, social activities, lightning talks and hackathon projects. " +
-          "Times are the event's local time.",
+          "Times are the event's local time. For questions about the user's own plans (\"my sessions\", " +
+          "\"what am I in\"), use my_schedule; it knows who the user is from their token.",
       )
+      .tool(getMySchedule)
+      .tool(findTopicsTool)
       .tool(listTopics)
       .tool(getSchedule)
       .tool(listActivities)
@@ -196,8 +289,16 @@ object OpenSpacesMcp:
       approved <- if isAdmin then ZIO.succeed(true) else ZIO.serviceWithZIO[UserRepository](_.isApproved(login))
     yield approved).catchAll(error => ZIO.logInfo(s"MCP token refused: ${error.getMessage}").as(false))
 
+  private def callerOf(request: Request): URIO[GitHubTokenResolver, Option[Person]] =
+    request.header(Header.Authorization) match
+      case Some(Header.Authorization.Bearer(token)) =>
+        ZIO.serviceWithZIO[GitHubTokenResolver](_.loginFor(token.value.asString)).map(login => Some(Person(login))).orElseSucceed(None)
+      case _ => ZIO.none
+
   /** `POST /mcp`. The handshake is answered without a token so clients can discover the server,
-    * then every tool call needs one.
+    * then every tool call needs one. The resolver caches logins, so resolving the token here
+    * and again in `verify` costs one GitHub call per token.
     */
   val routes =
-    server.statelessRoutes @@ StaticBearer.aspect(verify, open = StaticBearer.Handshake)
+    (server.statelessRoutes @@ StaticBearer.aspect(verify, open = StaticBearer.Handshake))
+      .transform(handler => Handler.fromFunctionZIO[Request](request => callerOf(request).flatMap(person => ZIO.scoped(caller.locally(person)(handler(request))))))

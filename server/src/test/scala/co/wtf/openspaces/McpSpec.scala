@@ -1,7 +1,7 @@
 package co.wtf.openspaces
 
 import co.wtf.openspaces.auth.AdminConfig
-import co.wtf.openspaces.discussions.{Discussion, DiscussionState}
+import co.wtf.openspaces.discussions.{Discussion, DiscussionState, Feedback, VotePosition}
 import co.wtf.openspaces.github.GitHubTokenResolver
 import co.wtf.openspaces.mcp.OpenSpacesMcp
 import zio.*
@@ -21,6 +21,7 @@ object McpSpec extends ZIOSpecDefault:
     Discussion(Topic.unsafeMake("Scheduled topic"), Person("alice"), TopicId(1), GlyphiconUtils.names(0), roomSlot = Some(slot))
   private val unscheduled =
     Discussion(Topic.unsafeMake("Unscheduled topic"), Person("bob"), TopicId(2), GlyphiconUtils.names(1), roomSlot = None)
+      .copy(interestedParties = Set(Feedback(Person("alice"), VotePosition.Interested)))
   private val state = DiscussionState(slots, Map(scheduled.id -> scheduled, unscheduled.id -> unscheduled))
 
   private def rpc(method: String, params: Json.Obj = Json.Obj(), token: Option[String] = None) =
@@ -69,7 +70,7 @@ object McpSpec extends ZIOSpecDefault:
       for json <- rpc("tools/list", token = Some("test_token_alice"))
       yield
         val names = field(json, "result", "tools").flatMap(_.asArray).toList.flatten.flatMap(t => field(t, "name")).collect { case Json.Str(n) => n }
-        assertTrue(names.toSet == Set("list_topics", "get_schedule", "list_activities", "list_lightning_talks", "list_hackathon_projects"))
+        assertTrue(names.toSet == Set("my_schedule", "find_topics", "list_topics", "get_schedule", "list_activities", "list_lightning_talks", "list_hackathon_projects"))
     },
     test("list_topics filters by scheduled and reports the room") {
       for
@@ -79,6 +80,30 @@ object McpSpec extends ZIOSpecDefault:
         topics.size == 1,
         field(topics.head, "title").contains(Json.Str("Scheduled topic")),
         field(topics.head, "scheduledAt", "room").contains(Json.Str(slot.room.name)),
+      )
+    },
+    test("find_topics matches every word against title and facilitator, ignoring case") {
+      val titles = (q: String) => OpenSpacesMcp.findTopics(state, q).topics.map(_.title)
+      assertTrue(
+        titles("UNSCHEDULED") == List("Unscheduled topic"),
+        titles("topic bob") == List("Unscheduled topic"),
+        titles("topic").size == 2,
+        titles("kubernetes").isEmpty,
+      )
+    },
+    test("my_schedule answers for the token's owner") {
+      val titles = (json: Json, key: String) =>
+        field(json, "result", "structuredContent", key).flatMap(_.asArray).toList.flatten.flatMap(t => field(t, "title")).collect { case Json.Str(t) => t }
+      for
+        alice <- callTool("my_schedule", Json.Obj(), "test_token_alice")
+        boss  <- callTool("my_schedule", Json.Obj(), "test_token_boss")
+      yield assertTrue(
+        field(alice, "result", "structuredContent", "you").contains(Json.Str("alice")),
+        titles(alice, "facilitating") == List("Scheduled topic"),
+        titles(alice, "interestedIn") == List("Unscheduled topic"),
+        field(boss, "result", "structuredContent", "you").contains(Json.Str("boss")),
+        titles(boss, "facilitating").isEmpty,
+        titles(boss, "interestedIn").isEmpty,
       )
     },
     test("get_schedule puts the topic in its room and leaves the others empty") {

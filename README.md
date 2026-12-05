@@ -12,7 +12,8 @@ Production deployment (Fly.io + Neon): see [DEPLOY.md](DEPLOY.md). To move back 
 ### MCP server (read-only)
 
 `/mcp` serves an MCP server ([zio-http-mcp](https://github.com/jamesward/zio-http-mcp)) so an
-assistant can answer questions about the event. Its tools are `list_topics`, `get_schedule`,
+assistant can answer questions about the event. Its tools are `my_schedule` (what the token's
+owner facilitates, is interested in, and has joined), `find_topics`, `list_topics`, `get_schedule`,
 `list_activities`, `list_lightning_talks` and `list_hackathon_projects`; none of them change data.
 Code: `server/src/main/scala/co/wtf/openspaces/mcp/OpenSpacesMcp.scala`.
 
