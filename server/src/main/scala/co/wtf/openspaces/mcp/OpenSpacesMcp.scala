@@ -8,6 +8,7 @@ import co.wtf.openspaces.discussions.{Discussion, DiscussionState, DiscussionSto
 import co.wtf.openspaces.github.GitHubTokenResolver
 import co.wtf.openspaces.hackathon.{HackathonProject, HackathonProjectService}
 import co.wtf.openspaces.lightning_talks.LightningTalkService
+import co.wtf.openspaces.weather.{DailyForecast, WeatherService}
 import co.wtf.openspaces.lighting_talks.{LightningTalkProposal, LightningTalkState}
 import com.jamesward.ziohttp.mcp.*
 import com.jamesward.ziohttp.mcp.auth.StaticBearer
@@ -92,6 +93,15 @@ object OpenSpacesMcp:
     @description("Words to look for in topic titles and facilitator names, e.g. \"kubernetes testing\". Every word must match; case is ignored.")
     query: String,
   ) derives Schema
+
+  case class WeatherQuery(
+    @description("First day, ISO date such as 2026-03-03. Omit for today (event time zone).")
+    start: Option[String],
+    @description("Number of days, 1 to 16. Omit for 7.")
+    days: Option[Int],
+  ) derives Schema
+
+  case class WeatherForecast(days: List[DailyForecast]) derives Schema
 
   case class DayFilter(
     @description("ISO date, e.g. 2026-03-03. Omit for every day.")
@@ -226,6 +236,24 @@ object OpenSpacesMcp:
           projects    <- ZIO.serviceWithZIO[HackathonProjectService](_.snapshot)
         yield mySchedule(person, discussions, activities, talks, projects)
 
+  val weatherForecast =
+    readOnlyTool("weather_forecast")
+      .description(
+        "Daily weather forecast at the event location (high/low °F, precipitation, snowfall, wind), " +
+          "about 16 days ahead at most. Useful with list_activities for planning outdoor activities.",
+      )
+      .annotations(openWorld = OptBool.True)
+      .handle[WeatherService, ToolError, WeatherQuery, WeatherForecast]: q =>
+        for
+          today <- Clock.instant.map(_.atZone(co.wtf.openspaces.discussions.SchedulingService.conferenceZone).toLocalDate)
+          start <- q.start match
+                     case None      => ZIO.succeed(today)
+                     case Some(raw) =>
+                       ZIO.attempt(java.time.LocalDate.parse(raw.trim)).orElseFail(ToolError(s"Not an ISO date: $raw"))
+          days   = q.days.getOrElse(7).max(1).min(16)
+          result <- ZIO.serviceWithZIO[WeatherService](_.dailyForecast(start, days)).mapError(ToolError(_))
+        yield WeatherForecast(result)
+
   val getSchedule =
     readOnlyTool("get_schedule")
       .description("The open-space schedule grid: every day, time slot and room, with the topic in each room if any.")
@@ -277,6 +305,7 @@ object OpenSpacesMcp:
       .tool(findTopicsTool)
       .tool(listTopics)
       .tool(getSchedule)
+      .tool(weatherForecast)
       .tool(listActivities)
       .tool(listLightningTalks)
       .tool(listHackathonProjects)
