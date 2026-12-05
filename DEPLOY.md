@@ -1,5 +1,7 @@
 # Deploying OpenSpaces (Fly.io + Neon)
 
+> **First time?** [SETUP-CHECKLIST.md](SETUP-CHECKLIST.md) lists every remaining step in order, with commands.
+
 Production runs as **one always-on Fly.io machine** (Denver) with a **Neon** Postgres
 database. Expected cost: about $4/month (Fly 512 MB machine; Neon free plan).
 
