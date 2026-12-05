@@ -31,7 +31,7 @@ object OpenSpacesMcp:
 
   /** Everything the MCP routes need. */
   type Env = GitHubTokenResolver & UserRepository & AdminConfig & DiscussionStore & ActivityService &
-    LightningTalkService & HackathonProjectService & WeatherService
+    LightningTalkService & HackathonProjectService & WeatherService & co.wtf.openspaces.auth.AuthenticatedTicketService
 
   /** The person whose token is on the current request, for tools that answer "my ..." questions.
     * zio-http-mcp only fills in `ctx.principal` in OAuth mode (`.auth(...)`), which GitHub tokens
@@ -319,6 +319,7 @@ object OpenSpacesMcp:
       )
       .tool(scheduleApp.showSchedule)
       .tool(scheduleApp.scheduleState)
+      .tool(scheduleApp.liveTicket)
       .resource(scheduleApp.view)
       .tool(getMySchedule)
       .tool(findTopicsTool)

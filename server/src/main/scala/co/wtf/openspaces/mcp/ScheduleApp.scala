@@ -2,6 +2,7 @@ package co.wtf.openspaces.mcp
 
 import co.wtf.openspaces.{Person, RoomSlot, ScheduleSnapshot}
 import co.wtf.openspaces.activities.ActivityService
+import co.wtf.openspaces.auth.AuthenticatedTicketService
 import co.wtf.openspaces.discussions.DiscussionStore
 import co.wtf.openspaces.lightning_talks.LightningTalkService
 import com.jamesward.ziohttp.mcp.*
@@ -26,6 +27,8 @@ final class ScheduleApp(baseUrl: String):
   import ScheduleApp.*
 
   private val base = baseUrl.stripSuffix("/")
+  /** The app's WebSocket origin: the view follows live updates on the same socket as the web app. */
+  private val socketOrigin = base.replaceFirst("^https://", "wss://").replaceFirst("^http://", "ws://")
 
   val resourceMeta: McpAppsResourceMeta =
     McpAppsResourceMeta(
@@ -34,6 +37,7 @@ final class ScheduleApp(baseUrl: String):
           // Scripts, styles and images from the app; GitHub avatars (github.com redirects to avatars).
           resourceDomains = Chunk(base, "https://github.com", "https://avatars.githubusercontent.com"),
           baseUriDomains = Chunk(base),
+          connectDomains = Chunk(socketOrigin),
         ),
       ),
       prefersBorder = Some(true),
@@ -53,6 +57,7 @@ final class ScheduleApp(baseUrl: String):
        |  .AgentView-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px; }
        |  .AgentView-title { font-weight: 700; font-size: 1.1rem; }
        |  .AgentView-open { white-space: nowrap; }
+       |  .AgentView-live { margin-left: 8px; font-size: 0.75rem; font-weight: 600; color: #16a34a; }
        |  .AgentView-notice { margin: 0 16px 12px; padding: 8px 12px; border-radius: 8px; background: rgba(127, 127, 127, 0.15); }
        |  .AgentView-notice--error { background: rgba(220, 60, 60, 0.15); }
        |</style>
@@ -98,7 +103,29 @@ final class ScheduleApp(baseUrl: String):
       McpAppsToolMeta.AppOnly,
     )
 
+  /** App-only: a one-time WebSocket ticket for the signed-in caller, so the view can follow live
+    * updates exactly as the web app does. The view only listens; it never sends actions.
+    */
+  val liveTicket =
+    McpApps.tool(
+      McpTool("live_ticket")
+        .description("A WebSocket ticket for the OpenSpaces schedule view's live updates.")
+        .annotations(readOnly = OptBool.True, destructive = OptBool.False, openWorld = OptBool.False)
+        .handle[AuthenticatedTicketService, ToolError, CallToolResult]:
+          for
+            you    <- OpenSpacesMcp.caller.get.someOrFail(ToolError("No signed-in user for this request."))
+            ticket <- ZIO.serviceWithZIO[AuthenticatedTicketService](_.create(you))
+          yield CallToolResult(
+            content = Chunk(ToolContent.text("A live-updates ticket for the schedule view.")),
+            structuredContent = Some(LiveTicket(ticket.uuid.toString, s"$socketOrigin/discussions").toJsonAST.toOption.get),
+          ),
+      McpAppsToolMeta.AppOnly,
+    )
+
 object ScheduleApp:
+  /** What `live_ticket` returns: the ticket and the socket to present it on. */
+  case class LiveTicket(ticket: String, url: String) derives JsonCodec
+
   val viewUri: McpUiUri =
     McpUiUri.parse("ui://openspaces/schedule").fold(e => throw IllegalStateException(e.toString), identity)
 

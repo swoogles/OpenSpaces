@@ -20,7 +20,8 @@ Code: `server/src/main/scala/co/wtf/openspaces/mcp/OpenSpacesMcp.scala`.
 `show_schedule` is also an [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) view: hosts
 that render views (Claude, ChatGPT) show the schedule with the web app's own components and
 `styles.css` (`agentview/`, which reuses `client`'s `LinearScheduleView`); others get a Markdown
-schedule with a link to the web app. The view is read-only.
+schedule with a link to the web app. The view is read-only, and live: it follows the app's WebSocket
+with a ticket from the app-only `live_ticket` tool, like the web app does.
 
 It also serves MCP events (the `io.modelcontextprotocol/events` extension: poll, push, and webhooks
 for signed-in callers, kept in memory for up to an hour between refreshes, ChatGPT's dialect included):

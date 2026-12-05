@@ -1,6 +1,7 @@
 package co.wtf.openspaces.agentview
 
-import co.wtf.openspaces.{ConnectionStatusUI, Person, RoomSlot, ScheduleSnapshot}
+import co.wtf.openspaces.{ConnectionStatusUI, Person, RoomSlot, ScheduleSnapshot, Ticket, WebSocketMessageFromClient, WebSocketMessageFromServer}
+import co.wtf.openspaces.WebSocketMessageFromServer.{ActivityActionConfirmedMessage, DiscussionActionConfirmedMessage, LightningTalkActionConfirmedMessage}
 import co.wtf.openspaces.activities.ActivityState
 import co.wtf.openspaces.components.LinearScheduleView
 import co.wtf.openspaces.discussions.DiscussionState
@@ -21,6 +22,9 @@ import scala.util.{Failure, Success}
   * Nothing here votes or edits: the view is read-only, and points to the web app for that.
   */
 object AgentView:
+
+  /** What the app-only `live_ticket` tool returns. */
+  private case class LiveTicket(ticket: String, url: String) derives JsonDecoder
 
   private enum Status:
     case Connecting
@@ -44,16 +48,29 @@ object AgentView:
     val appUrl = dom.document.baseURI
 
     val viewer = Var(Person(""))
-    val discussions = snapshot.signal.map(_.map(_.discussionState).getOrElse(DiscussionState.empty))
-    val activities = snapshot.signal.map(_.map(_.activityState).getOrElse(ActivityState.empty))
-    val lightningTalks = snapshot.signal.map(_.map(_.lightningTalkState).getOrElse(LightningTalkState.empty))
+    // Seeded from the snapshot, then kept current by the live updates the web app also gets.
+    val discussions = Var(DiscussionState.empty)
+    val activities = Var(ActivityState.empty)
+    val lightningTalks = Var(LightningTalkState.empty)
+    val live = Var(false)
+
+    val apply: WebSocketMessageFromServer => Unit = {
+      case DiscussionActionConfirmedMessage(event)    => discussions.update(_(event))
+      case ActivityActionConfirmedMessage(event)      => activities.update(_(event))
+      case LightningTalkActionConfirmedMessage(event) => lightningTalks.update(_(event))
+      case _                                          => () // votes' Slack counts, locations, auth: not shown here
+    }
 
     val app =
       div(
         cls := "AgentView",
         div(
           cls := "AgentView-header",
-          div(cls := "AgentView-title", "OpenSpaces schedule"),
+          div(
+            cls := "AgentView-title",
+            "OpenSpaces schedule",
+            child.maybe <-- live.signal.map(on => Option.when(on)(span(cls := "AgentView-live", "● Live"))),
+          ),
           a(
             cls := "AgentView-open",
             href := appUrl,
@@ -69,9 +86,9 @@ object AgentView:
           case Status.Ready           => emptyNode
         },
         LinearScheduleView(
-          $discussionState = discussions,
-          $lightningTalkState = lightningTalks,
-          $activityState = activities,
+          $discussionState = discussions.signal,
+          $lightningTalkState = lightningTalks.signal,
+          $activityState = activities.signal,
           topicUpdates = _ => ReadOnly.reportError(""),
           sendActivityAction = _ => ReadOnly.reportError(""),
           name = viewer.signal,
@@ -103,10 +120,37 @@ object AgentView:
       case Success(Right(value)) =>
         value.you.foreach(viewer.set)
         snapshot.set(Some(value))
+        discussions.set(value.discussionState)
+        activities.set(value.activityState)
+        lightningTalks.set(value.lightningTalkState)
         status.set(Status.Ready)
+        follow(bridge, apply, live, attempt = 0)
       case Success(Left(message)) => status.set(Status.Failed(message))
       case Failure(error)         => status.set(Status.Failed(error.getMessage))
     }
+
+  /** Follow the app's WebSocket with a ticket from `live_ticket`, as the web app does; on a drop,
+    * get a new ticket and reconnect, backing off up to 30 seconds. Only listens.
+    */
+  private def follow(bridge: HostBridge, apply: WebSocketMessageFromServer => Unit, live: Var[Boolean], attempt: Int): Unit =
+    def retry(): Unit =
+      live.set(false)
+      val delay = math.min(30000, 2000 * (1 << math.min(attempt, 4)))
+      dom.window.setTimeout(() => follow(bridge, apply, live, attempt + 1), delay)
+    bridge
+      .request("tools/call", Json.Obj("name" -> Json.Str("live_ticket"), "arguments" -> Json.Obj()))
+      .map(_.asObject.flatMap(_.get("structuredContent")).flatMap(_.as[LiveTicket].toOption))
+      .onComplete {
+        case Success(Some(ticket)) =>
+          val socket = new dom.WebSocket(ticket.url)
+          socket.onopen = _ =>
+            val hello: WebSocketMessageFromClient = WebSocketMessageFromClient.TicketMessage(Ticket(java.util.UUID.fromString(ticket.ticket)))
+            socket.send(hello.toJson)
+            live.set(true)
+          socket.onmessage = event => event.data.toString.fromJson[WebSocketMessageFromServer].foreach(apply)
+          socket.onclose = _ => retry()
+        case _ => retry()
+      }
 
   /** A `tools/call` result's `structuredContent`, as the shared snapshot type. */
   private def decode(result: Json): Either[String, ScheduleSnapshot] =

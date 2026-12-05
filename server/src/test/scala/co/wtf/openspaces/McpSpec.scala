@@ -79,7 +79,7 @@ object McpSpec extends ZIOSpecDefault:
       for json <- rpc("tools/list", token = Some("test_token_alice"))
       yield
         val names = field(json, "result", "tools").flatMap(_.asArray).toList.flatten.flatMap(t => field(t, "name")).collect { case Json.Str(n) => n }
-        assertTrue(names.toSet == Set("my_schedule", "find_topics", "list_topics", "get_schedule", "weather_forecast", "list_activities", "list_lightning_talks", "list_hackathon_projects", "show_schedule", "schedule_state"))
+        assertTrue(names.toSet == Set("my_schedule", "find_topics", "list_topics", "get_schedule", "weather_forecast", "list_activities", "list_lightning_talks", "list_hackathon_projects", "show_schedule", "schedule_state", "live_ticket"))
     },
     test("list_topics filters by scheduled and reports the room") {
       for
@@ -146,6 +146,7 @@ object McpSpec extends ZIOSpecDefault:
           html.contains("<script src=\"agentview.js\"></script>"),
           html.contains("href=\"styles.css\""),
           domains.contains(Json.Str("https://openspaces.test")),
+          item.flatMap(i => field(i, "_meta", "ui", "csp", "connectDomains")).contains(Json.Arr(Json.Str("wss://openspaces.test"))),
         )
     },
     test("show_schedule's text is a Markdown schedule with a link to the web app") {
@@ -157,6 +158,17 @@ object McpSpec extends ZIOSpecDefault:
           text.contains("1 proposed topics aren't scheduled yet."),
           text.contains("https://openspaces.test/#schedule"),
         )
+    },
+    test("live_ticket gives the caller a WebSocket ticket for the app's socket") {
+      for
+        json    <- callTool("live_ticket", Json.Obj(), "test_token_alice")
+        content  = field(json, "result", "structuredContent")
+        ticket   = content.flatMap(c => field(c, "ticket")).collect { case Json.Str(t) => t }.getOrElse("")
+        owner   <- ZIO.serviceWithZIO[co.wtf.openspaces.auth.AuthenticatedTicketService](_.use(Ticket(java.util.UUID.fromString(ticket)))).either
+      yield assertTrue(
+        content.flatMap(c => field(c, "url")).contains(Json.Str("wss://openspaces.test/discussions")),
+        owner == Right(Person("alice")), // bound to the caller, like the web app's tickets
+      )
     },
     test("schedule_state sends the shared snapshot, for the caller") {
       for json <- callTool("schedule_state", Json.Obj(), "test_token_alice")
@@ -183,6 +195,7 @@ object McpSpec extends ZIOSpecDefault:
     TestLayers.lightningTalkServiceLayer,
     TestLayers.hackathonProjectServiceLayer,
     TestLayers.userRepositoryLayer, // usernames starting with "pending" are not approved
+    co.wtf.openspaces.auth.AuthenticatedTicketService.layer,
     GitHubTokenResolver.testLayer,  // test_token_<login> resolves to <login>
     ZLayer.succeed(AdminConfig(Set("boss"), "access-requests")),
     // A stand-in forecast: one snowy day per requested day, starting at `start`.

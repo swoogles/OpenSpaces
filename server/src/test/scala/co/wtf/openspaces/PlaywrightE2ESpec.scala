@@ -66,9 +66,7 @@ object PlaywrightE2ESpec extends ZIOSpecDefault:
   /** Full test server with WebSocket, ticket routes, static files, and test auth.
     * Uses in-memory services (no database required).
     */
-  type McpEnv = co.wtf.openspaces.github.GitHubTokenResolver & co.wtf.openspaces.db.UserRepository & AdminConfig &
-    DiscussionStore & co.wtf.openspaces.activities.ActivityService & co.wtf.openspaces.lightning_talks.LightningTalkService &
-    co.wtf.openspaces.hackathon.HackathonProjectService & co.wtf.openspaces.weather.WeatherService
+  type McpEnv = co.wtf.openspaces.mcp.OpenSpacesMcp.Env
 
   val embeddedServerLayer: ZLayer[BackendSocketApp & TicketRoutesApp & McpEnv & co.wtf.openspaces.mcp.ScheduleEvents & Client, Throwable, Unit] =
     ZLayer.scoped {
@@ -257,7 +255,7 @@ object PlaywrightE2ESpec extends ZIOSpecDefault:
           rendered.contains("OpenSpaces schedule"),
           rendered.contains(DiscussionState.exampleWithDiscussions.data.values.filter(_.roomSlot.isDefined).head.topic.unwrap),
           log.startsWith("ui/initialize,ui/notifications/initialized,"), // nothing before the handshake
-          calls == "1",
+          calls == "2", // schedule_state, then live_ticket
         )
       }
     },
@@ -298,6 +296,43 @@ object PlaywrightE2ESpec extends ZIOSpecDefault:
           events   <- received.join.timeoutFail(new Exception("no activity.created event"))(15.seconds)
           creator   = events.head.asObject.flatMap(_.get("creator"))
         yield assertTrue(events.size == 1, creator.contains(zio.json.ast.Json.Str("e2e-events-user")))
+      }
+    },
+    test("the MCP Apps view updates live: an activity created in the web app appears in it") {
+      val description = "E2E live: moonlight ski tour"
+      ZIO.serviceWithZIO[Browser] { browser =>
+      withPage { viewPage =>
+        for
+          _ <- ZIO.attemptBlocking(viewPage.navigate(s"$baseUrl/manifest.webmanifest"))
+          _ <- ZIO.attemptBlocking(viewPage.setContent(McpAppsHost.page))
+          view = viewPage.frameLocator("#view")
+          _ <- ZIO.attemptBlocking(view.locator(".AgentView-live").waitFor()) // the socket is connected
+          _ <- withPage { appPage =>
+                 for
+                   _ <- authenticate(appPage, "e2e-live-user")
+                   _ <- goToApp(appPage)
+                   _ <- waitForElement(appPage, ".BottomNav", 15.seconds)
+                   _ <- waitUntil(appPage, _.contains("BottomNav-tab--create"), "plus button", maxDuration = 5.seconds)
+                   _ <- clickElement(appPage, ".BottomNav-tab--create")
+                   _ <- waitForElement(appPage, ".CreateSheet--open", 5.seconds)
+                   _ <- clickElement(appPage, ".CreateSheet-typeBtn:has-text('Activity')")
+                   _ <- waitForElement(appPage, ".CreateSheet-form", 5.seconds)
+                   _ <- ZIO.attemptBlocking {
+                          appPage.locator(".CreateSheet-input[type='text']").fill(description)
+                          val when = java.time.LocalDateTime.now().plusDays(1).withHour(21).withMinute(0)
+                          appPage.locator(".CreateSheet-input[type='datetime-local']")
+                            .fill(when.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm")))
+                        }
+                   _ <- clickElement(appPage, ".CreateSheet-submitBtn:has-text('Create Activity')")
+                 yield ()
+               }.provideEnvironment(ZEnvironment(browser))
+          shown <- ZIO.attemptBlocking {
+                     view.locator(s"text=$description").first().waitFor()
+                     view.locator(".AgentView").innerText()
+                   }
+          calls <- ZIO.attemptBlocking(viewPage.evaluate("window.hostLog.filter(m => m === 'tools/call').length").toString)
+        yield assertTrue(shown.contains(description), calls == "2") // schedule_state, then live_ticket: no polling
+      }
       }
     },
     test("server starts and serves index.html") {

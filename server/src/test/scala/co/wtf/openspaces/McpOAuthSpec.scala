@@ -252,6 +252,7 @@ object McpOAuthSpec extends ZIOSpecDefault:
     TestLayers.lightningTalkServiceLayer,
     TestLayers.hackathonProjectServiceLayer,
     TestLayers.userRepositoryLayer, // logins starting with "pending" aren't approved
+    co.wtf.openspaces.auth.AuthenticatedTicketService.layer,
     GitHubTokenResolver.testLayer,
     ZLayer.succeed(AdminConfig(Set.empty, "access-requests")),
     ZLayer.succeed[WeatherService]((_, _) => ZIO.succeed(Nil)),
