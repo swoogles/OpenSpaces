@@ -65,6 +65,8 @@ object McpOAuthSpec extends ZIOSpecDefault:
                     FormField.simpleField("request", request),
                     FormField.simpleField("decision", if approve then "approve" else "deny"),
                   ))).addHeader(Header.Custom("Cookie", cookie)))
+      // A browser repeats a POST on 307/308; the consent answer must be 303 so GitHub gets a GET.
+      _        <- ZIO.fail(Exception(s"consent POST answered ${decided.status.code}, not 303")).when(decided.status != Status.SeeOther)
       callback <- if !approve then ZIO.succeed(decided) else client.batched(Request.get(url(location(decided))))
     yield location(callback)
 

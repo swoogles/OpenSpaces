@@ -166,7 +166,7 @@ final class McpOAuth(
               redirectWith(pending.redirectUri, pending.state)("access_denied", "you declined")
             else
               // The signed request rides through GitHub as `state`.
-              Response.redirect(URL.decode(github.authorizeUrl(field("request").get, githubCallback)).toOption.get)
+              seeOther(URL.decode(github.authorizeUrl(field("request").get, githubCallback)).toOption.get)
         case _ => ZIO.succeed(page(Status.BadRequest, "Can't sign in", "That sign-in request isn't valid. Start again from your app."))
 
   private def githubCallback(req: Request): URIO[Env, Response] =
@@ -189,7 +189,7 @@ final class McpOAuth(
           )
         result.fold(
           message => back("access_denied", message),
-          code => Response.redirect(appendQuery(pending.redirectUri, ("code" -> code) :: pending.state.map("state" -> _).toList ++ List("iss" -> issuer))),
+          code => seeOther(appendQuery(pending.redirectUri, ("code" -> code) :: pending.state.map("state" -> _).toList ++ List("iss" -> issuer))),
         )
       case _ => ZIO.succeed(page(Status.BadRequest, "Can't sign in", "That sign-in request isn't valid. Start again from your app."))
 
@@ -250,8 +250,15 @@ final class McpOAuth(
 
   // ---- Responses ----
 
+  /** 303, never zio-http's default 307: a 307 makes the browser repeat a POST (our consent form)
+    * at the new address, and GitHub answers an unexpected POST to /login/oauth/authorize with
+    * its "What‽" page. 303 always continues with a GET.
+    */
+  private def seeOther(location: URL): Response =
+    Response(Status.SeeOther, Headers(Header.Location(location)))
+
   private def redirectWith(redirectUri: String, state: Option[String])(error: String, description: String): Response =
-    Response.redirect(appendQuery(redirectUri, List("error" -> error, "error_description" -> description) ++ state.map("state" -> _) ++ List("iss" -> issuer)))
+    seeOther(appendQuery(redirectUri, List("error" -> error, "error_description" -> description) ++ state.map("state" -> _) ++ List("iss" -> issuer)))
 
   private def consent(request: String, client: KnownClient, redirectUri: String): Response =
     val host = scala.util.Try(java.net.URI(redirectUri).getHost).toOption.flatMap(Option(_)).getOrElse(redirectUri)
