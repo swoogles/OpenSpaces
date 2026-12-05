@@ -22,8 +22,10 @@ case class BackendSocketApp(
         channel.receiveAll {
           case Read(WebSocketFrame.Text(text)) =>
             text.fromJson[WebSocketMessageFromClient] match
-              case Left(value) =>
-                ZIO.unit
+              case Left(error) =>
+                ZIO.logAnnotate(LogAnnotation("stage", "decode_client_message"), LogAnnotation("reason", error))(
+                  ZIO.logWarning("WebSocket: unreadable message from client"),
+                )
               case Right(value) =>
                 defer:
                   discussionService
@@ -33,13 +35,19 @@ case class BackendSocketApp(
                     .run
 
           case UserEventTriggered(UserEvent.HandshakeComplete) =>
-            ZIO.unit
+            LiveDiagnostics.global.socketOpened(channel)
 
           case Read(WebSocketFrame.Close(status, reason)) =>
-            discussionService.removeChannel(openSpacesChannel)
+            LiveDiagnostics.global.socketClosed(channel, s"closed by the client ($status${reason.fold("")(r => s": $r")})") *>
+              discussionService.removeChannel(openSpacesChannel)
 
           case ExceptionCaught(cause) =>
-            discussionService.removeChannel(openSpacesChannel)
+            LiveDiagnostics.global.socketClosed(channel, s"error: ${cause.getMessage}") *>
+              discussionService.removeChannel(openSpacesChannel)
+
+          case ChannelEvent.Unregistered =>
+            // Dropped without a close frame (network, tab closed, host tore the view down).
+            LiveDiagnostics.global.socketClosed(channel, "connection dropped")
 
           case other =>
             ZIO.unit

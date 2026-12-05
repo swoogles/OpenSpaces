@@ -1,17 +1,17 @@
-service open-spaces {
-  at fly.toml | app = "open-spaces"
+service openspaces {
+  at fly.toml | app = "openspaces"        # scripts/fly-setup.sh rewrites this if you pick another name
   on scala at build.sbt | ThisBuild / scalaVersion     := "3.9.0"
   call api.github.com at server/src/main/scala/co/wtf/openspaces/BackendAuth.scala | .decode("https://api.github.com")
   call api.open-meteo.com at server/src/main/scala/co/wtf/openspaces/weather/WeatherService.scala | URL.decode("https://api.open-meteo.com/v1/forecast").getOrElse(throw new Exception("Bad Open-Meteo URL"))
   call client-id at server/src/main/scala/co/wtf/openspaces/mcp/oauth/ClientResolver.scala | response <- ZIO.scoped(client.request(Request.get(target).addHeader(Header.Accept(MediaType.application.json))))
-  call github.com at server/src/main/scala/co/wtf/openspaces/BackendAuth.scala | .decode("https://github.com/login/oauth")
+  call github.com at server/src/main/scala/co/wtf/openspaces/BackendAuth.scala | tokenUrl <- ZIO.fromEither(URL.decode("https://github.com/login/oauth/access_token"))
   call slack.com at server/src/main/scala/co/wtf/openspaces/slack/SlackClient.scala | private val slackApiUrl = URL.decode("https://slack.com/api").getOrElse(throw new Exception("Bad Slack API URL"))
   call webhook-url at server/src/main/scala/co/wtf/openspaces/mcp/ScheduleEvents.scala | McpEvents.withWebhooks(config)(handlers*).orDieWith(e => IllegalStateException(e.toString))
   write database-url at server/src/main/scala/co/wtf/openspaces/db/DbConfig.scala | HikariDataSource(hikariConfig)
 }
 actor operator {
-  call open-spaces at fly.toml | [http_service]
+  call openspaces at fly.toml | [http_service]
 }
 actor user {
-  call open-spaces at fly.toml | [http_service]
+  call openspaces at fly.toml | [http_service]
 }

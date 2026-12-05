@@ -42,6 +42,10 @@ object OpenSpacesMcp:
   val caller: FiberRef[Option[Person]] =
     Unsafe.unsafe(implicit unsafe => FiberRef.unsafe.make(Option.empty[Person]))
 
+  /** The request's User-Agent (which host: `openai-mcp/...`, `Claude-User`, ...), for diagnostics. */
+  val callerAgent: FiberRef[Option[String]] =
+    Unsafe.unsafe(implicit unsafe => FiberRef.unsafe.make(Option.empty[String]))
+
   // ---- Outputs: flat views of the shared state, shaped for an LLM rather than the UI ----
 
   case class TopicView(
@@ -272,7 +276,8 @@ object OpenSpacesMcp:
     McpTool("set_chaos")
       .description(
         "Admins only: turn the app's chaos modes on or off, so the schedule changes by itself (demos, testing). " +
-          "To let the user watch the changes, call show_schedule afterwards: it opens the live schedule view.",
+          "To let the user watch the changes, call show_schedule (or show_latest_update) afterwards; to check that " +
+          "the view really receives and renders them, call get_view_diagnostics about 20 seconds later.",
       )
       .annotations(readOnly = OptBool.False, destructive = OptBool.False, idempotent = OptBool.True, openWorld = OptBool.False)
       .handle[co.wtf.openspaces.ChaosControl & AdminConfig, ToolError, ChaosRequest, ChaosStatus]: request =>
@@ -349,8 +354,12 @@ object OpenSpacesMcp:
       .tool(scheduleApp.showSchedule)
       .tool(scheduleApp.scheduleState)
       .tool(scheduleApp.liveTicket)
+      .tool(scheduleApp.reportViewStatus)
+      .tool(scheduleApp.viewDiagnostics)
+      .tool(scheduleApp.showLatestUpdate)
       .tool(setChaos)
       .resource(scheduleApp.view)
+      .resource(scheduleApp.latestView)
       .tool(getMySchedule)
       .tool(findTopicsTool)
       .tool(listTopics)
@@ -371,5 +380,9 @@ object OpenSpacesMcp:
     */
   def routes(baseUrl: String, oauth: McpOAuth, events: Option[McpExtensions[Any]] = None) =
     server(baseUrl, oauth, events).statelessRoutes
-      .transform(handler => Handler.fromFunctionZIO[Request](request => callerOf(oauth, request).flatMap(person => ZIO.scoped(caller.locally(person)(handler(request))))))
+      .transform(handler => Handler.fromFunctionZIO[Request](request =>
+        callerOf(oauth, request).flatMap(person =>
+          ZIO.scoped(caller.locally(person)(callerAgent.locally(request.rawHeader("user-agent"))(handler(request)))),
+        ),
+      ))
       ++ oauth.routes

@@ -1,6 +1,6 @@
 package co.wtf.openspaces.agentview
 
-import co.wtf.openspaces.{ConnectionStatusUI, Person, RoomSlot, ScheduleSnapshot, Ticket, WebSocketMessageFromClient, WebSocketMessageFromServer}
+import co.wtf.openspaces.{ConnectionStatusUI, Person, RoomSlot, ScheduleSnapshot, WebSocketMessageFromServer}
 import co.wtf.openspaces.WebSocketMessageFromServer.{ActivityActionConfirmedMessage, DiscussionActionConfirmedMessage, LightningTalkActionConfirmedMessage}
 import co.wtf.openspaces.activities.ActivityState
 import co.wtf.openspaces.components.LinearScheduleView
@@ -23,9 +23,6 @@ import scala.util.{Failure, Success}
   */
 object AgentView:
 
-  /** What the app-only `live_ticket` tool returns. */
-  private case class LiveTicket(ticket: String, url: String) derives JsonDecoder
-
   private enum Status:
     case Connecting
     case Ready
@@ -41,25 +38,46 @@ object AgentView:
     def clearError(): Unit = error.set(None)
     def checkReady(): Boolean = false
 
+  /** One bundle, two views: the page's `<body data-view>` picks which. */
   def main(args: Array[String]): Unit =
-    val snapshot = Var(Option.empty[ScheduleSnapshot])
-    val status = Var[Status](Status.Connecting)
     val bridge = HostBridge(dom.window.parent)
     val appUrl = dom.document.baseURI
+    Option(dom.document.body.getAttribute("data-view")) match
+      case Some("latest") => LatestUpdateView.main(bridge, appUrl)
+      case _              => schedule(bridge, appUrl)
+
+  /** The MCP Apps handshake, then size reports (only after it, as the spec requires). */
+  def handshake(bridge: HostBridge): scala.concurrent.Future[Unit] =
+    bridge
+      .request(
+        "ui/initialize",
+        Json.Obj(
+          "appCapabilities" -> Json.Obj("availableDisplayModes" -> Json.Arr(Json.Str("inline"), Json.Str("fullscreen"))),
+          "appInfo"         -> Json.Obj("name" -> Json.Str("openspaces-schedule"), "version" -> Json.Str("1.0.0")),
+          "protocolVersion" -> Json.Str("2026-01-26"),
+        ),
+      )
+      .map { _ =>
+        bridge.notify("ui/notifications/initialized", Json.Obj())
+        reportSize(bridge)
+      }
+
+  private def schedule(bridge: HostBridge, appUrl: String): Unit =
+    val snapshot = Var(Option.empty[ScheduleSnapshot])
+    val status = Var[Status](Status.Connecting)
 
     val viewer = Var(Person(""))
     // Seeded from the snapshot, then kept current by the live updates the web app also gets.
     val discussions = Var(DiscussionState.empty)
     val activities = Var(ActivityState.empty)
     val lightningTalks = Var(LightningTalkState.empty)
-    val live = Var(false)
-
-    val apply: WebSocketMessageFromServer => Unit = {
-      case DiscussionActionConfirmedMessage(event)    => discussions.update(_(event))
-      case ActivityActionConfirmedMessage(event)      => activities.update(_(event))
-      case LightningTalkActionConfirmedMessage(event) => lightningTalks.update(_(event))
-      case _                                          => () // votes' Slack counts, locations, auth: not shown here
+    val apply: (Long, WebSocketMessageFromServer) => Boolean = {
+      case (_, DiscussionActionConfirmedMessage(event))    => discussions.update(_(event)); true
+      case (_, ActivityActionConfirmedMessage(event))      => activities.update(_(event)); true
+      case (_, LightningTalkActionConfirmedMessage(event)) => lightningTalks.update(_(event)); true
+      case _                                               => false // votes' Slack counts, locations, auth: not shown here
     }
+    val link = LiveLink(bridge, "schedule", apply)
 
     val app =
       div(
@@ -69,7 +87,11 @@ object AgentView:
           div(
             cls := "AgentView-title",
             "OpenSpaces schedule",
-            child.maybe <-- live.signal.map(on => Option.when(on)(span(cls := "AgentView-live", "● Live"))),
+            child.maybe <-- link.state.signal.map {
+              case LiveLink.State.Live            => Some(span(cls := "AgentView-live", "● Live"))
+              case LiveLink.State.Reconnecting(_) => Some(span(cls := "AgentView-offline", "Reconnecting…"))
+              case LiveLink.State.Connecting      => None
+            },
           ),
           a(
             cls := "AgentView-open",
@@ -97,22 +119,14 @@ object AgentView:
           connectionStatus = ReadOnly,
           unscheduledMenuState = Var(Option.empty[RoomSlot]),
         ),
+        div(cls := "AgentView-stats", child.text <-- link.stats.signal.map(LiveLink.statsLine)),
       )
 
     renderOnDomContentLoaded(dom.document.getElementById("app"), app)
 
     val loaded =
       for
-        _      <- bridge.request(
-                    "ui/initialize",
-                    Json.Obj(
-                      "appCapabilities" -> Json.Obj("availableDisplayModes" -> Json.Arr(Json.Str("inline"), Json.Str("fullscreen"))),
-                      "appInfo"         -> Json.Obj("name" -> Json.Str("openspaces-schedule"), "version" -> Json.Str("1.0.0")),
-                      "protocolVersion" -> Json.Str("2026-01-26"),
-                    ),
-                  )
-        _       = bridge.notify("ui/notifications/initialized", Json.Obj())
-        _       = reportSize(bridge) // only after the handshake, as the spec requires
+        _      <- handshake(bridge)
         result <- bridge.request("tools/call", Json.Obj("name" -> Json.Str("schedule_state"), "arguments" -> Json.Obj()))
       yield decode(result)
 
@@ -124,33 +138,10 @@ object AgentView:
         activities.set(value.activityState)
         lightningTalks.set(value.lightningTalkState)
         status.set(Status.Ready)
-        follow(bridge, apply, live, attempt = 0)
+        link.start(dom.document.getElementById("app"))
       case Success(Left(message)) => status.set(Status.Failed(message))
       case Failure(error)         => status.set(Status.Failed(error.getMessage))
     }
-
-  /** Follow the app's WebSocket with a ticket from `live_ticket`, as the web app does; on a drop,
-    * get a new ticket and reconnect, backing off up to 30 seconds. Only listens.
-    */
-  private def follow(bridge: HostBridge, apply: WebSocketMessageFromServer => Unit, live: Var[Boolean], attempt: Int): Unit =
-    def retry(): Unit =
-      live.set(false)
-      val delay = math.min(30000, 2000 * (1 << math.min(attempt, 4)))
-      dom.window.setTimeout(() => follow(bridge, apply, live, attempt + 1), delay)
-    bridge
-      .request("tools/call", Json.Obj("name" -> Json.Str("live_ticket"), "arguments" -> Json.Obj()))
-      .map(_.asObject.flatMap(_.get("structuredContent")).flatMap(_.as[LiveTicket].toOption))
-      .onComplete {
-        case Success(Some(ticket)) =>
-          val socket = new dom.WebSocket(ticket.url)
-          socket.onopen = _ =>
-            val hello: WebSocketMessageFromClient = WebSocketMessageFromClient.TicketMessage(Ticket(java.util.UUID.fromString(ticket.ticket)))
-            socket.send(hello.toJson)
-            live.set(true)
-          socket.onmessage = event => event.data.toString.fromJson[WebSocketMessageFromServer].foreach(apply)
-          socket.onclose = _ => retry()
-        case _ => retry()
-      }
 
   /** A `tools/call` result's `structuredContent`, as the shared snapshot type. */
   private def decode(result: Json): Either[String, ScheduleSnapshot] =

@@ -302,8 +302,10 @@ case class SessionService(
     defer:
       val person = authenticatedTicketService
         .use(ticket)
+        .tapError(reason => LiveDiagnostics.global.ticketRefused(channel.channel, reason))
         .mapError(new Exception(_))
         .run
+      LiveDiagnostics.global.ticketRedeemed(ticket, channel.channel, person).run
       channelRegistry
         .update(reg =>
           reg.copy(pending = reg.pending.updated(channel, Vector.empty)),

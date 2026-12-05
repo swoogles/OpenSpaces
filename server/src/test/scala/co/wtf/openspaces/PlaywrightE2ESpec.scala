@@ -248,14 +248,14 @@ object PlaywrightE2ESpec extends ZIOSpecDefault:
             view
           }
           rendered <- ZIO.attemptBlocking(frame.locator(".AgentView").innerText())
-          calls <- ZIO.attemptBlocking(page.evaluate("window.hostLog.filter(m => m === 'tools/call').length").toString)
+          calls <- ZIO.attemptBlocking(page.evaluate("window.hostLog.filter(m => m.startsWith('tools/call:') && m !== 'tools/call:report_view_status').join(',')").toString)
           log <- ZIO.attemptBlocking(page.evaluate("window.hostLog.join(',')").toString)
           _ <- ZIO.attemptBlocking(page.screenshot(new Page.ScreenshotOptions().setPath(java.nio.file.Paths.get("target/agentview-e2e.png")).setFullPage(true)))
         yield assertTrue(
           rendered.contains("OpenSpaces schedule"),
           rendered.contains(DiscussionState.exampleWithDiscussions.data.values.filter(_.roomSlot.isDefined).head.topic.unwrap),
           log.startsWith("ui/initialize,ui/notifications/initialized,"), // nothing before the handshake
-          calls == "2", // schedule_state, then live_ticket
+          calls == "tools/call:schedule_state,tools/call:live_ticket", // then only status reports
         )
       }
     },
@@ -330,8 +330,46 @@ object PlaywrightE2ESpec extends ZIOSpecDefault:
                      view.locator(s"text=$description").first().waitFor()
                      view.locator(".AgentView").innerText()
                    }
-          calls <- ZIO.attemptBlocking(viewPage.evaluate("window.hostLog.filter(m => m === 'tools/call').length").toString)
-        yield assertTrue(shown.contains(description), calls == "2") // schedule_state, then live_ticket: no polling
+          calls <- ZIO.attemptBlocking(viewPage.evaluate("window.hostLog.filter(m => m.startsWith('tools/call:') && m !== 'tools/call:report_view_status').join(',')").toString)
+        yield assertTrue(shown.contains(description), calls == "tools/call:schedule_state,tools/call:live_ticket") // no polling
+      }
+      }
+    },
+    test("show_latest_update replaces its card with each live change, and get_view_diagnostics says LIVE") {
+      // What an agent would do: chaos makes changes, the view shows the latest, diagnostics confirm it.
+      def diagnostics(page: Page): Task[String] =
+        ZIO.attemptBlocking(page.evaluate(
+          "window.mcp('tools/call', { name: 'get_view_diagnostics', arguments: {} }).then(r => JSON.stringify(r.result.structuredContent))",
+        ).toString)
+      ZIO.serviceWithZIO[SessionService] { sessions =>
+      val chaos = sessions.randomScheduleAction.repeatUntil(_.nonEmpty)
+      withPage { page =>
+        for
+          _      <- ZIO.attemptBlocking(page.navigate(s"$baseUrl/manifest.webmanifest"))
+          _      <- ZIO.attemptBlocking(page.setContent(McpAppsHost.pageFor("ui://openspaces/latest-update")))
+          view    = page.frameLocator("#view")
+          _      <- ZIO.attemptBlocking(view.locator(".AgentView-live").waitFor())
+          _      <- chaos
+          first  <- ZIO.attemptBlocking { view.locator(".LatestUpdate-card").waitFor(); view.locator(".LatestUpdate-card").getAttribute("data-seq") }
+          _      <- chaos
+          second <- ZIO.attemptBlocking {
+                      view.locator(s".LatestUpdate-card:not([data-seq='$first'])").waitFor()
+                      view.locator(".LatestUpdate-card").getAttribute("data-seq")
+                    }
+          shown  <- ZIO.attemptBlocking(view.locator(".LatestUpdate").innerText())
+          _      <- ZIO.attemptBlocking(page.screenshot(new Page.ScreenshotOptions().setPath(java.nio.file.Paths.get("target/latest-update-e2e.png")).setFullPage(true)))
+          // The view reports every 2 s when something changed; give it time to report the second change.
+          report <- diagnostics(page).repeatUntil(_.contains("LIVE")).timeoutFail(new Exception("diagnostics never said LIVE"))(15.seconds)
+          calls  <- ZIO.attemptBlocking(page.evaluate("window.hostLog.filter(m => m.startsWith('tools/call:') && m !== 'tools/call:report_view_status').join(',')").toString)
+          context <- ZIO.attemptBlocking(page.evaluate("JSON.stringify(window.modelContext || null)").toString)
+        yield assertTrue(
+          second.toLong > first.toLong,
+          List("Moved", "Swapped", "Scheduled", "Unscheduled").exists(shown.contains),
+          shown.toLowerCase.contains("before"), shown.toLowerCase.contains("after"),
+          calls == "tools/call:live_ticket", // the changes arrive without tool calls
+          report.contains("\"view\":\"latest\""), report.contains("\"socket\":\"open\""),
+          context.contains("OpenSpaces latest view"), // the native MCP Apps channel to the model
+        )
       }
       }
     },

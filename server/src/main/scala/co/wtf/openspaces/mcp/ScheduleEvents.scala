@@ -51,6 +51,9 @@ final class ScheduleEvents(
     McpEvents.withWebhooks(config)(handlers*).orDieWith(e => IllegalStateException(e.toString))
 
   def emit(changes: Changes): UIO[Unit] =
+    co.wtf.openspaces.LiveDiagnostics.global.mcpEventsEmitted("topic.schedule_changed", changes.scheduleChanged.size) *>
+      co.wtf.openspaces.LiveDiagnostics.global.mcpEventsEmitted("topic.proposed", changes.proposed.size) *>
+      co.wtf.openspaces.LiveDiagnostics.global.mcpEventsEmitted("activity.created", changes.activitiesCreated.size) *>
     ZIO.foreachDiscard(changes.scheduleChanged)(e => scheduleChanged.emit(e, Some(e.eventId))) *>
       ZIO.foreachDiscard(changes.proposed)(e => proposed.emit(e, Some(s"topic-${e.topicId}-proposed"))) *>
       ZIO.foreachDiscard(changes.activitiesCreated)(e => activityCreated.emit(e, Some(s"activity-${e.activityId}-created")))

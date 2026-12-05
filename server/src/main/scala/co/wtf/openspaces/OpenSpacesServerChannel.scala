@@ -11,4 +11,4 @@ case class OpenSpacesServerChannel(
   ): ZIO[Any, Throwable, Unit] =
     channel.send(
       ChannelEvent.Read(WebSocketFrame.text(message.toJson)),
-    )
+    ) *> LiveDiagnostics.global.sent(channel)
