@@ -85,6 +85,24 @@ lazy val client = (project in file("client"))
     ),
   )
 
+// The schedule as an MCP Apps view: a small entry point that renders the web app's own
+// components (it depends on `client` for them) from state fetched through the MCP host.
+// A classic script, not an ES module, so a sandboxed view can load it without CORS.
+lazy val agentview = (project in file("agentview"))
+  .enablePlugins(ScalaJSPlugin)
+  .dependsOn(client)
+  .settings(commonSettings)
+  .settings(
+    jsZioPin,
+    name := "agentview",
+    scalaJSUseMainModuleInitializer := true,
+    scalaJSLinkerConfig ~= (_.withModuleKind(ModuleKind.NoModule)),
+    Compile / fastOptJS / artifactPath := baseDirectory.value.getParentFile / "server" / "src" / "main" / "resources" / "public" / "agentview.js",
+    Compile / fullOptJS / artifactPath := baseDirectory.value.getParentFile / "server" / "src" / "main" / "resources" / "public" / "agentview.js",
+    // Same zio-http IR-checker exception as the client (see there).
+    Compile / fullOptJS / scalaJSLinkerConfig ~= (_.withSourceMap(false).withCheckIR(false)),
+  )
+
 lazy val serviceworker = (project in file("serviceworker"))
   .enablePlugins(ScalaJSPlugin)
   // .dependsOn(sharedCode.js)
@@ -135,9 +153,9 @@ lazy val server = (project in file("server"))
     },
 
     // Production packaging uses full optimized frontend artifacts
-    stage := (stage dependsOn (client / Compile / fullOptJS) dependsOn (serviceworker / Compile / fullOptJS)).value,
+    stage := (stage dependsOn (client / Compile / fullOptJS) dependsOn (serviceworker / Compile / fullOptJS) dependsOn (agentview / Compile / fullOptJS)).value,
     // Development run keeps fast frontend artifacts up to date
-    reStart := ((reStart) dependsOn (client / Compile / fastOptJS) dependsOn (serviceworker / Compile / fastOptJS)).evaluated,
+    reStart := ((reStart) dependsOn (client / Compile / fastOptJS) dependsOn (serviceworker / Compile / fastOptJS) dependsOn (agentview / Compile / fastOptJS)).evaluated,
     
 
     libraryDependencies ++= Seq(
@@ -158,7 +176,7 @@ lazy val server = (project in file("server"))
   )
 
 lazy val root = (project in file("."))
-  .aggregate(client, server, serviceworker)
+  .aggregate(client, server, serviceworker, agentview)
   .settings(
     // Make root's stage task depend on server's stage task.
     stage := (server / stage).value

@@ -17,4 +17,6 @@ project/project
 test-output
 server/src/main/resources/public/client-fastopt.js
 server/src/main/resources/public/client-fastopt.js.map
+server/src/main/resources/public/agentview.js
+server/src/main/resources/public/agentview.js.map
 server/src/main/resources/public/sw.js

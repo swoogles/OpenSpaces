@@ -48,3 +48,5 @@ node_modules
 
 # Fly.io deploy secrets (see deploy.env.example)
 deploy.env
+/server/src/main/resources/public/agentview.js
+/server/src/main/resources/public/agentview.js.map

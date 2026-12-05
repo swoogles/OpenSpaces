@@ -17,6 +17,11 @@ owner facilitates, is interested in, and has joined), `find_topics`, `list_topic
 `list_activities`, `list_lightning_talks` and `list_hackathon_projects`; none of them change data.
 Code: `server/src/main/scala/co/wtf/openspaces/mcp/OpenSpacesMcp.scala`.
 
+`show_schedule` is also an [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) view: hosts
+that render views (Claude, ChatGPT) show the schedule with the web app's own components and
+`styles.css` (`agentview/`, which reuses `client`'s `LinearScheduleView`); others get a Markdown
+schedule with a link to the web app. The view is read-only.
+
 Auth is a GitHub token belonging to someone who has logged in to the app and been approved,
 or an admin. A fine-grained personal access token with no permissions is enough: the server
 only uses it to look up who you are. Connect Claude Code with:
