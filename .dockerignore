@@ -20,3 +20,11 @@ server/src/main/resources/public/client-fastopt.js.map
 server/src/main/resources/public/agentview.js
 server/src/main/resources/public/agentview.js.map
 server/src/main/resources/public/sw.js
+
+# Local tooling, not needed to build
+/cs
+.jj
+.claude
+.vscode
+.neon
+**/.DS_Store
