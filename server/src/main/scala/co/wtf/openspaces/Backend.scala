@@ -125,6 +125,7 @@ object Backend extends ZIOAppDefault {
       TimeSlotRepository.layer,
       GitHubProfileService.layer,
       co.wtf.openspaces.github.GitHubTokenResolver.layer,
+      co.wtf.openspaces.weather.WeatherService.layer,
       EventRepository.layer,
       DiscussionRepository.layer,
       TopicVoteRepository.layer,

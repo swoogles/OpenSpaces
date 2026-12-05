@@ -4,6 +4,7 @@ import co.wtf.openspaces.auth.AdminConfig
 import co.wtf.openspaces.discussions.{Discussion, DiscussionState, Feedback, VotePosition}
 import co.wtf.openspaces.github.GitHubTokenResolver
 import co.wtf.openspaces.mcp.OpenSpacesMcp
+import co.wtf.openspaces.weather.{DailyForecast, WeatherService}
 import zio.*
 import zio.http.*
 import zio.json.*
@@ -70,7 +71,7 @@ object McpSpec extends ZIOSpecDefault:
       for json <- rpc("tools/list", token = Some("test_token_alice"))
       yield
         val names = field(json, "result", "tools").flatMap(_.asArray).toList.flatten.flatMap(t => field(t, "name")).collect { case Json.Str(n) => n }
-        assertTrue(names.toSet == Set("my_schedule", "find_topics", "list_topics", "get_schedule", "list_activities", "list_lightning_talks", "list_hackathon_projects"))
+        assertTrue(names.toSet == Set("my_schedule", "find_topics", "list_topics", "get_schedule", "weather_forecast", "list_activities", "list_lightning_talks", "list_hackathon_projects"))
     },
     test("list_topics filters by scheduled and reports the room") {
       for
@@ -106,6 +107,15 @@ object McpSpec extends ZIOSpecDefault:
         titles(boss, "interestedIn").isEmpty,
       )
     },
+    test("weather_forecast passes the day range through and returns the forecast") {
+      for json <- callTool("weather_forecast", Json.Obj("start" -> Json.Str("2026-03-03"), "days" -> Json.Num(2)), "test_token_alice")
+      yield
+        val days = field(json, "result", "structuredContent", "days").flatMap(_.asArray).toList.flatten
+        assertTrue(
+          days.flatMap(d => field(d, "date")) == List(Json.Str("2026-03-03"), Json.Str("2026-03-04")),
+          field(days.head, "conditions").contains(Json.Str("snow")),
+        )
+    },
     test("get_schedule puts the topic in its room and leaves the others empty") {
       val schedule = OpenSpacesMcp.schedule(state, day = Some(slot.timeSlot.startTime.toLocalDate.toString))
       val firstTime = schedule.days.head.times.find(_.start == slot.timeSlot.startTime.toLocalTime.toString).get
@@ -123,5 +133,9 @@ object McpSpec extends ZIOSpecDefault:
     TestLayers.userRepositoryLayer, // usernames starting with "pending" are not approved
     GitHubTokenResolver.testLayer,  // test_token_<login> resolves to <login>
     ZLayer.succeed(AdminConfig(Set("boss"), "access-requests")),
+    // A stand-in forecast: one snowy day per requested day, starting at `start`.
+    ZLayer.succeed[WeatherService]((start, days) =>
+      ZIO.succeed(List.tabulate(days)(i => DailyForecast(start.plusDays(i.toLong).toString, "snow", Some(30), Some(10), Some(0.2), Some(3), Some(12)))),
+    ),
     Scope.default,
   )
