@@ -1,0 +1,16 @@
+service open-spaces on scala {
+  call api.github.com
+  call github.com
+  call slack.com
+  write database-url
+}
+store database-url on postgres outside
+external api.github.com outside
+external github.com outside
+external slack.com outside
+actor operator {
+  call open-spaces
+}
+actor user {
+  call open-spaces
+}

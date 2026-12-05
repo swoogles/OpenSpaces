@@ -1,0 +1,14 @@
+service open-spaces {
+  at fly.toml | app = "open-spaces"
+  on scala at build.sbt | ThisBuild / scalaVersion     := "3.9.0"
+  call api.github.com at server/src/main/scala/co/wtf/openspaces/BackendAuth.scala | .decode("https://api.github.com")
+  call github.com at server/src/main/scala/co/wtf/openspaces/BackendAuth.scala | .decode("https://github.com/login/oauth")
+  call slack.com at server/src/main/scala/co/wtf/openspaces/slack/SlackClient.scala | private val slackApiUrl = URL.decode("https://slack.com/api").getOrElse(throw new Exception("Bad Slack API URL"))
+  write database-url at server/src/main/scala/co/wtf/openspaces/db/DbConfig.scala | HikariDataSource(hikariConfig)
+}
+actor operator {
+  call open-spaces at fly.toml | [http_service]
+}
+actor user {
+  call open-spaces at fly.toml | [http_service]
+}
