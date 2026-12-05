@@ -44,8 +44,8 @@ object GitHubLogin:
   val live: ZLayer[Client & GitHubTokenResolver, Throwable, GitHubLogin] =
     ZLayer.fromZIO:
       for
-        id       <- zio.System.env("GITHUB_CLIENT_ID").someOrFail(Exception("GITHUB_CLIENT_ID is not set"))
-        secret   <- zio.System.env("GITHUB_CLIENT_SECRET").someOrFail(Exception("GITHUB_CLIENT_SECRET is not set"))
+        id       <- co.wtf.openspaces.ConfigCheck.env("GITHUB_CLIENT_ID").someOrFail(Exception("GITHUB_CLIENT_ID is not set"))
+        secret   <- co.wtf.openspaces.ConfigCheck.env("GITHUB_CLIENT_SECRET").someOrFail(Exception("GITHUB_CLIENT_SECRET is not set"))
         client   <- ZIO.service[Client]
         resolver <- ZIO.service[GitHubTokenResolver]
       yield Live(id, secret, client, resolver)

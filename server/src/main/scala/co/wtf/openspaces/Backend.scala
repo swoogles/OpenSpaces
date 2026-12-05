@@ -106,6 +106,8 @@ object Backend extends ZIOAppDefault {
           )
         )
 
+      ConfigCheck.logProblems.run
+
       Server
         .serve(allRoutes @@ Middleware.serveResources(Path.empty) @@ requestLogAnnotations)
         .as("Just working around zio-direct limitation")

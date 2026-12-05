@@ -25,3 +25,19 @@ object AccessTokenSpec extends ZIOSpecDefault:
       assertTrue(parsed == Left("incorrect_client_credentials: The client_id and/or client_secret passed are incorrect."))
     },
   )
+
+/** The startup config check flags pasted-secret mistakes by name. */
+object ConfigCheckSpec extends ZIOSpecDefault:
+  def spec = suite("ConfigCheck.problems")(
+    test("a clean 40-character secret passes") {
+      assertTrue(ConfigCheck.problems("GITHUB_CLIENT_SECRET", "a" * 40).isEmpty)
+    },
+    test("a secret pasted with spaces is flagged, but its trimmed length is fine") {
+      val found = ConfigCheck.problems("GITHUB_CLIENT_SECRET", " " + "a" * 40 + " ")
+      assertTrue(found.exists(_.contains("whitespace")), !found.exists(_.startsWith("length")))
+    },
+    test("quotes and a wrong length are flagged") {
+      val found = ConfigCheck.problems("GITHUB_CLIENT_ID", "\"Ov23li0123\"")
+      assertTrue(found.exists(_.contains("quotes")), found.exists(_.startsWith("length")))
+    },
+  )

@@ -30,7 +30,10 @@ fi
 
 # 2. Secrets from deploy.env
 [[ -f deploy.env ]] || die "deploy.env not found. Copy deploy.env.example to deploy.env and fill it in."
-secrets=$(grep -Ev '^[[:space:]]*(#|$)' deploy.env | grep -Ev '^[A-Z_]+=[[:space:]]*$' || true)
+# Pasted values often carry stray spaces or CRs; GitHub rejects a secret with them. Trim, and say so.
+padded=$(grep -E '^[A-Z_]+=([[:space:]]|.*[[:space:]]$)' deploy.env | cut -d= -f1 | tr '\n' ' ' || true)
+[[ -z "$padded" ]] || echo "⚠ Trimmed whitespace around: $padded(fix these in deploy.env)"
+secrets=$(tr -d '\r' < deploy.env | grep -Ev '^[[:space:]]*(#|$)' | sed -E 's/^([A-Z_]+)=[[:space:]]*/\1=/; s/[[:space:]]+$//' | grep -Ev '^[A-Z_]+=$' || true)
 for required in DATABASE_URL GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET; do
   grep -q "^$required=" <<<"$secrets" || die "$required is missing or empty in deploy.env"
 done

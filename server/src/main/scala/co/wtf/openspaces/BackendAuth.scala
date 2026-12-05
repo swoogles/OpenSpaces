@@ -396,7 +396,7 @@ object ApplicationState:
     ZLayer.fromZIO:
       defer:
         ApplicationState(
-          System
+          ConfigCheck
             .env("GITHUB_CLIENT_ID")
             .someOrFail(
               new Exception(
@@ -406,7 +406,7 @@ object ApplicationState:
             .orDie
             .map(ClientId(_))
             .run,
-          System
+          ConfigCheck
             .env("GITHUB_CLIENT_SECRET")
             .someOrFail(
               new Exception(
