@@ -10,6 +10,10 @@ account and config work only: no code changes and no data migration.
 ## What stays compatible (keep it that way)
 - **`Procfile` and `system.properties`** stay in the repo. Fly ignores them; Heroku's
   sbt buildpack needs them.
+- **sbt 2:** the build uses sbt 2, which stages the server under
+  `target/out/jvm/scala-<scalaVersion>/server/universal/stage` (the Procfile points there; update
+  it when `scalaVersion` changes). Check that the Heroku sbt buildpack supports sbt 2 before relying
+  on it.
 - **`DATABASE_URL`:** `DbConfig.parseDatabaseUrl` accepts Heroku's
   `postgres://user:pass@host:5432/db` and Neon's `postgresql://…?sslmode=require`.
   `DbConfigSpec` covers both.

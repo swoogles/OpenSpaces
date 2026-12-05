@@ -4,9 +4,9 @@ ThisBuild / organization     := "com.billding"
 ThisBuild / organizationName := "billding"
 ThisBuild / testFrameworks += new TestFramework("zio.test.sbt.ZTestFramework")
 
-// Declared per project (not at ThisBuild): %%% only resolves Scala.js artifacts
-// inside a project that has the Scala.js plugin enabled. At ThisBuild level it
-// picks the JVM jars, which broke the shared module's JS tests.
+// Declared per project (not at ThisBuild): %% resolves Scala.js artifacts only inside a project
+// that has the Scala.js plugin enabled (sbt 2's %% follows the project's `platform`, which replaced
+// sbt 1's %%%). At ThisBuild level it picked the JVM jars, which broke the shared module's JS tests.
 // Scala.js only: keep ZIO at 2.1.23. From 2.1.24 through 2.1.27, zio-http's browser client
 // (used for /ticket and the admin API) gets its fiber interrupted before the request is sent
 // ("Interrupted by fibers"), so the first state sync fails and the UI stays in "Reconnecting...".
@@ -14,7 +14,17 @@ ThisBuild / testFrameworks += new TestFramework("zio.test.sbt.ZTestFramework")
 // is the likely cause. The server (JVM) uses the current ZIO. Retry newer versions with
 // `sbt -DjsZio=<version>` and the E2E suite.
 lazy val jsZioVersion = sys.props.getOrElse("jsZio", "2.1.23")
-lazy val jsZioPin = dependencyOverrides ++= Seq("zio", "zio-streams", "zio-stacktracer", "zio-internal-macros", "zio-test", "zio-test-sbt").map(a => "dev.zio" %%% a % jsZioVersion)
+// The artifact names are spelled out (zio_sjs1_3): under sbt 2, dependencyOverrides built with %%
+// don't get the platform suffix, so the pin silently matched nothing and ZIO 2.1.27 came back.
+// `show client/Compile/dependencyClasspath | grep zio_sjs1` should list 2.1.23.
+lazy val jsZioPin = dependencyOverrides ++= Seq("zio", "zio-streams", "zio-stacktracer", "zio-internal-macros", "zio-test", "zio-test-sbt")
+  .map(a => "dev.zio" % s"${a}_sjs1_${scalaBinaryVersion.value}" % jsZioVersion)
+
+// Where the JS bundles go: the server serves them from its resources. Scala.js's artifactPath is a
+// VirtualFileRef under sbt 2.
+def publicJs(name: String) = Def.setting {
+  fileConverter.value.toVirtualFile((baseDirectory.value.getParentFile / "server" / "src" / "main" / "resources" / "public" / name).toPath)
+}
 
 lazy val commonSettings = Seq(
   // neotype-zio-json 0.7.2 (the latest) is built against zio-json 0.10, while zio-schema-json
@@ -22,9 +32,9 @@ lazy val commonSettings = Seq(
   // neotype JSON round trips.
   libraryDependencySchemes ++= Seq("dev.zio" % "zio-json_3" % VersionScheme.Always, "dev.zio" % "zio-json_sjs1_3" % VersionScheme.Always),
   libraryDependencies ++= Seq(
-    "dev.zio" %%% "zio-test" % "2.1.27" % Test,
-    "dev.zio" %%% "zio-test-sbt" % "2.1.27" % Test,
-    "dev.zio" %%% "zio-json" % "1.1.0",
+    "dev.zio" %% "zio-test" % "2.1.27" % Test,
+    "dev.zio" %% "zio-test-sbt" % "2.1.27" % Test,
+    "dev.zio" %% "zio-json" % "1.1.0",
   ),
   // Nobody reads the Scaladoc, and `stage` would otherwise build it on every deploy (~10 s).
   Compile / doc / sources := Seq.empty,
@@ -44,13 +54,13 @@ lazy val sharedCode =
     .settings(
       name := "shared",
       libraryDependencies ++= Seq(
-        "dev.zio" %%% "zio-http" % "3.12.0",
-        "dev.zio" %%% "zio-schema"          % "1.9.2",
-        "dev.zio" %%% "zio-schema-json"     % "1.9.2",
-        "dev.zio" %%% "zio-schema-derivation" % "1.9.2",
-        "io.github.kitlangton" %%% "neotype" % "0.7.2",
-        "io.github.kitlangton" %%% "neotype-zio-json" % "0.7.2",
-        "io.github.kitlangton" %%% "neotype-zio-schema" % "0.7.2",
+        "dev.zio" %% "zio-http" % "3.12.0",
+        "dev.zio" %% "zio-schema"          % "1.9.2",
+        "dev.zio" %% "zio-schema-json"     % "1.9.2",
+        "dev.zio" %% "zio-schema-derivation" % "1.9.2",
+        "io.github.kitlangton" %% "neotype" % "0.7.2",
+        "io.github.kitlangton" %% "neotype-zio-json" % "0.7.2",
+        "io.github.kitlangton" %% "neotype-zio-schema" % "0.7.2",
       ),
     )
     .jsSettings(
@@ -68,8 +78,8 @@ lazy val client = (project in file("client"))
   .settings(
     jsZioPin,
     name := "client",
-    Compile / fastOptJS / artifactPath := baseDirectory.value.getParentFile / "server" / "src" / "main" / "resources" / "public" / "client-fastopt.js",
-    Compile / fullOptJS / artifactPath := baseDirectory.value.getParentFile / "server" / "src" / "main" / "resources" / "public" / "client-fastopt.js",
+    Compile / fastOptJS / artifactPath := publicJs("client-fastopt.js").value,
+    Compile / fullOptJS / artifactPath := publicJs("client-fastopt.js").value,
     // zio-http 3.12.0's JS artifact reuses a local variable name in ZClient (11 "Duplicate local
     // variable name" errors), which only the IR checker rejects. The E2E suite runs against this
     // optimized bundle to confirm it works. Re-enable once zio-http publishes a fixed build.
@@ -81,10 +91,10 @@ lazy val client = (project in file("client"))
           ModuleSplitStyle.SmallModulesFor(List("livechart")))
     },
     libraryDependencies ++= Seq(
-      "org.scala-js" %%% "scalajs-dom" % "2.8.1",
-      "io.github.kitlangton" %%% "animus" % "0.6.8",
-      "com.raquo" %%% "laminar" % "17.2.0",
-      "dev.laminext" %%% "websocket" % "0.17.1"
+      "org.scala-js" %% "scalajs-dom" % "2.8.1",
+      "io.github.kitlangton" %% "animus" % "0.6.8",
+      "com.raquo" %% "laminar" % "17.2.0",
+      "dev.laminext" %% "websocket" % "0.17.1"
     ),
   )
 
@@ -100,8 +110,8 @@ lazy val agentview = (project in file("agentview"))
     name := "agentview",
     scalaJSUseMainModuleInitializer := true,
     scalaJSLinkerConfig ~= (_.withModuleKind(ModuleKind.NoModule)),
-    Compile / fastOptJS / artifactPath := baseDirectory.value.getParentFile / "server" / "src" / "main" / "resources" / "public" / "agentview.js",
-    Compile / fullOptJS / artifactPath := baseDirectory.value.getParentFile / "server" / "src" / "main" / "resources" / "public" / "agentview.js",
+    Compile / fastOptJS / artifactPath := publicJs("agentview.js").value,
+    Compile / fullOptJS / artifactPath := publicJs("agentview.js").value,
     // Same zio-http IR-checker exception as the client (see there).
     Compile / fullOptJS / scalaJSLinkerConfig ~= (_.withSourceMap(false).withCheckIR(false)),
   )
@@ -111,12 +121,12 @@ lazy val serviceworker = (project in file("serviceworker"))
   // .dependsOn(sharedCode.js)
   .settings(
     name := "serviceworker",
-    Compile / fastOptJS / artifactPath := baseDirectory.value.getParentFile / "server" / "src" / "main" / "resources" / "public" / "sw.js",
-    Compile / fullOptJS / artifactPath := baseDirectory.value.getParentFile / "server" / "src" / "main" / "resources" / "public" / "sw.js",
+    Compile / fastOptJS / artifactPath := publicJs("sw.js").value,
+    Compile / fullOptJS / artifactPath := publicJs("sw.js").value,
     Compile / fullOptJS / scalaJSLinkerConfig ~= (_.withSourceMap(false)),
     scalaJSUseMainModuleInitializer := true,
     libraryDependencies ++= Seq(
-      "org.scala-js" %%% "scalajs-dom" % "2.8.1",
+      "org.scala-js" %% "scalajs-dom" % "2.8.1",
     ),
   )
 
@@ -133,10 +143,11 @@ lazy val server = (project in file("server"))
     dockerUsername := Some("swoogles"),
     Compile / mainClass := Some("co.wtf.openspaces.Backend"),
 
-    // Load env vars from ../.env for forked runs (reStart uses a forked JVM)
+    // Load env vars from ../.env for forked runs (sbt-reload's `runReload` forks a JVM and
+    // passes it `run / envVars`)
     // Automatically starts ngrok tunnel and uses HTTPS URL for APP_BASE_URL (for Slack OAuth)
     // Also starts Caddy for local HTTPS
-    reStart / envVars := {
+    run / envVars := {
       val log = streams.value.log
       val port = 8080
       val baseEnv = Dotenv.load(baseDirectory.value.getParentFile / ".env", log)
@@ -156,15 +167,15 @@ lazy val server = (project in file("server"))
     },
 
     // Production packaging uses full optimized frontend artifacts
-    stage := (stage dependsOn (client / Compile / fullOptJS) dependsOn (serviceworker / Compile / fullOptJS) dependsOn (agentview / Compile / fullOptJS)).value,
+    stage := (stage.dependsOn(client / Compile / fullOptJS).dependsOn(serviceworker / Compile / fullOptJS).dependsOn(agentview / Compile / fullOptJS)).value,
     // Development run keeps fast frontend artifacts up to date
-    reStart := ((reStart) dependsOn (client / Compile / fastOptJS) dependsOn (serviceworker / Compile / fastOptJS) dependsOn (agentview / Compile / fastOptJS)).evaluated,
+    Compile / runReload := ((Compile / runReload).dependsOn(client / Compile / fastOptJS).dependsOn(serviceworker / Compile / fastOptJS).dependsOn(agentview / Compile / fastOptJS)).value,
     
 
     libraryDependencies ++= Seq(
       "dev.zio" %% "zio" % "2.1.27",
       "dev.zio" %% "zio-direct" % "1.0.0-RC7",
-      "dev.zio" %%% "zio-http-testkit" % "3.12.0",
+      "dev.zio" %% "zio-http-testkit" % "3.12.0",
       "dev.zio" %% "zio-logging" % "2.5.3",
       "com.jamesward" %% "zio-http-mcp" % "0.16.2",
       // Database

@@ -4,7 +4,7 @@
 
 # ---- Build: compile the Scala.js client + service worker and stage the server ----
 FROM eclipse-temurin:21-jdk AS builder
-ARG SBT_VERSION=1.11.7
+ARG SBT_VERSION=2.1.2
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
  && curl -fsSL "https://github.com/sbt/sbt/releases/download/v${SBT_VERSION}/sbt-${SBT_VERSION}.tgz" \
     | tar xz -C /usr/local \
@@ -12,32 +12,29 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 ENV SBT_OPTS="-Xmx3g -Xss4m"
+# sbt 2's launcher normally runs a thin client and leaves an sbt server running in the background.
+# In a build step we want one foreground JVM that exits with the step: `sbt --server`.
 
 # Resolve dependencies in their own layer so source-only changes rebuild faster
 COPY build.sbt ./
 COPY project/build.properties project/plugins.sbt project/*.scala project/
 # Cache mounts survive between builds on the same builder (Fly's remote builder keeps them):
-# downloaded jars, sbt's compiler bridges, and every module's target/ for incremental compiles.
+# downloaded jars (coursier), sbt's boot jars and its content-addressed disk cache of task results
+# (/root/.cache/sbt), compiler bridges (~/.sbt), and target/ for incremental compiles. sbt 2 puts
+# every subproject's output under the root target/out/, so one target mount covers all modules.
 RUN --mount=type=cache,target=/root/.cache/coursier \
+    --mount=type=cache,target=/root/.cache/sbt \
     --mount=type=cache,target=/root/.sbt \
-    --mount=type=cache,target=/root/.ivy2 \
-    sbt -batch update
+    sbt --server -batch update
 
 COPY . .
 # `stage` also builds the optimized client and service worker (see build.sbt)
 RUN --mount=type=cache,target=/root/.cache/coursier \
+    --mount=type=cache,target=/root/.cache/sbt \
     --mount=type=cache,target=/root/.sbt \
-    --mount=type=cache,target=/root/.ivy2 \
     --mount=type=cache,target=/app/target \
-    --mount=type=cache,target=/app/project/target \
-    --mount=type=cache,target=/app/project/project \
-    --mount=type=cache,target=/app/shared_code/js/target \
-    --mount=type=cache,target=/app/shared_code/jvm/target \
-    --mount=type=cache,target=/app/client/target \
-    --mount=type=cache,target=/app/agentview/target \
-    --mount=type=cache,target=/app/serviceworker/target \
-    --mount=type=cache,target=/app/server/target \
-    sbt -batch stage && cp -r server/target/universal/stage /stage
+    sbt --server -batch stage \
+ && cp -r target/out/jvm/scala-*/server/universal/stage /stage
 
 # ---- Runtime ----
 FROM eclipse-temurin:21-jre

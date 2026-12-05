@@ -4,7 +4,7 @@ Can we build an app for open spaces organization?
 
 To run this locally:
 ```
-~server/reStart
+~server/runReload
 ```
 
 Production deployment (Fly.io + Neon): see [DEPLOY.md](DEPLOY.md). To move back to Heroku: [ROLLBACK-HEROKU.md](ROLLBACK-HEROKU.md).
