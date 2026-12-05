@@ -11,7 +11,7 @@ import co.wtf.openspaces.lightning_talks.LightningTalkService
 import co.wtf.openspaces.weather.{DailyForecast, WeatherService}
 import co.wtf.openspaces.lighting_talks.{LightningTalkProposal, LightningTalkState}
 import com.jamesward.ziohttp.mcp.*
-import com.jamesward.ziohttp.mcp.auth.StaticBearer
+import co.wtf.openspaces.mcp.oauth.McpOAuth
 import neotype.unwrap
 import zio.*
 import zio.http.*
@@ -304,10 +304,11 @@ object OpenSpacesMcp:
   /** @param baseUrl the web app's public URL, where the schedule view loads its script and styles
     * @param events  schedule change events (none in tests that don't need them)
     */
-  def server(baseUrl: String, events: Option[McpExtensions[Any]] = None) =
+  def server(baseUrl: String, oauth: McpOAuth, events: Option[McpExtensions[Any]] = None) =
     val scheduleApp = ScheduleApp(baseUrl)
     val extensions = events.fold(appsExtension)(e => (appsExtension ++ e).fold(err => throw IllegalStateException(err.toString), identity))
     McpServer("openspaces", "1.0.0")
+      .auth(oauth.auth)
       .withExtensions(extensions)
       .instructions(
         "Read-only view of an open-space unconference: proposed discussion topics and their votes, " +
@@ -328,24 +329,16 @@ object OpenSpacesMcp:
       .tool(listLightningTalks)
       .tool(listHackathonProjects)
 
-  /** Accept a GitHub token whose owner is an admin or an approved user. */
-  private[mcp] def verify(token: String): URIO[GitHubTokenResolver & UserRepository & AdminConfig, Boolean] =
-    (for
-      login    <- ZIO.serviceWithZIO[GitHubTokenResolver](_.loginFor(token))
-      isAdmin  <- ZIO.serviceWith[AdminConfig](_.isAdmin(login))
-      approved <- if isAdmin then ZIO.succeed(true) else ZIO.serviceWithZIO[UserRepository](_.isApproved(login))
-    yield approved).catchAll(error => ZIO.logInfo(s"MCP token refused: ${error.getMessage}").as(false))
-
-  private def callerOf(request: Request): URIO[GitHubTokenResolver, Option[Person]] =
+  /** The login behind the request's bearer token, for [[caller]]. The auth has already checked it. */
+  private def callerOf(oauth: McpOAuth, request: Request): URIO[GitHubTokenResolver, Option[Person]] =
     request.header(Header.Authorization) match
-      case Some(Header.Authorization.Bearer(token)) =>
-        ZIO.serviceWithZIO[GitHubTokenResolver](_.loginFor(token.value.asString)).map(login => Some(Person(login))).orElseSucceed(None)
-      case _ => ZIO.none
+      case Some(Header.Authorization.Bearer(token)) => oauth.loginOf(token.value.asString).map(_.map(Person(_)))
+      case _                                         => ZIO.none
 
-  /** `POST /mcp`. The handshake is answered without a token so clients can discover the server,
-    * then every tool call needs one. The resolver caches logins, so resolving the token here
-    * and again in `verify` costs one GitHub call per token.
+  /** `/mcp` (OAuth-protected, with its protected resource metadata) and the authorization server's
+    * own routes (`/.well-known/oauth-authorization-server`, the `oauth` endpoints and `/callback/mcp`).
     */
-  def routes(baseUrl: String, events: Option[McpExtensions[Any]] = None) =
-    (server(baseUrl, events).statelessRoutes @@ StaticBearer.aspect(verify, open = StaticBearer.Handshake))
-      .transform(handler => Handler.fromFunctionZIO[Request](request => callerOf(request).flatMap(person => ZIO.scoped(caller.locally(person)(handler(request))))))
+  def routes(baseUrl: String, oauth: McpOAuth, events: Option[McpExtensions[Any]] = None) =
+    server(baseUrl, oauth, events).statelessRoutes
+      .transform(handler => Handler.fromFunctionZIO[Request](request => callerOf(oauth, request).flatMap(person => ZIO.scoped(caller.locally(person)(handler(request))))))
+      ++ oauth.routes

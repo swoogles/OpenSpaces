@@ -5,6 +5,7 @@ import co.wtf.openspaces.auth.AdminConfig
 import co.wtf.openspaces.discussions.{Discussion, DiscussionState}
 import co.wtf.openspaces.github.GitHubTokenResolver
 import co.wtf.openspaces.mcp.{OpenSpacesMcp, ScheduleEvents}
+import co.wtf.openspaces.mcp.oauth.{GitHubLogin, McpOAuth}
 import co.wtf.openspaces.mcp.ScheduleEvents.*
 import co.wtf.openspaces.weather.WeatherService
 import com.jamesward.ziohttp.mcp.*
@@ -69,7 +70,8 @@ object ScheduleEventsSpec extends ZIOSpecDefault:
         activityBuf <- McpEventBuffer.make[ActivityCreated]()
         events       = ScheduleEvents(scheduleBuf, proposedBuf, activityBuf)
         env         <- ZIO.environment[OpenSpacesMcp.Env]
-        port        <- Server.install(OpenSpacesMcp.routes("https://openspaces.test", Some(events.extension)).provideEnvironment(env))
+        oauth       <- ZIO.serviceWithZIO[Client](c => McpOAuth.make("https://openspaces.test", ("k" * 40).getBytes, GitHubLogin.test("alice"), c))
+        port        <- Server.install(OpenSpacesMcp.routes("https://openspaces.test", oauth, Some(events.extension)).provideEnvironment(env))
         client      <- McpEventsClient.connect(
                          McpClientConfig(s"http://127.0.0.1:$port/mcp", headers = Headers(Header.Authorization.Bearer("test_token_alice"))),
                        )

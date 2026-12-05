@@ -70,7 +70,7 @@ object PlaywrightE2ESpec extends ZIOSpecDefault:
     DiscussionStore & co.wtf.openspaces.activities.ActivityService & co.wtf.openspaces.lightning_talks.LightningTalkService &
     co.wtf.openspaces.hackathon.HackathonProjectService & co.wtf.openspaces.weather.WeatherService
 
-  val embeddedServerLayer: ZLayer[BackendSocketApp & TicketRoutesApp & McpEnv & co.wtf.openspaces.mcp.ScheduleEvents, Throwable, Unit] =
+  val embeddedServerLayer: ZLayer[BackendSocketApp & TicketRoutesApp & McpEnv & co.wtf.openspaces.mcp.ScheduleEvents & Client, Throwable, Unit] =
     ZLayer.scoped {
       for
         // Get WebSocket and ticket routes from services
@@ -78,6 +78,7 @@ object PlaywrightE2ESpec extends ZIOSpecDefault:
         ticketRoutesApp <- ZIO.service[TicketRoutesApp]
         mcpEnv <- ZIO.environment[McpEnv]
         scheduleEvents <- ZIO.service[co.wtf.openspaces.mcp.ScheduleEvents]
+        mcpOAuth <- ZIO.serviceWithZIO[Client](c => co.wtf.openspaces.mcp.oauth.McpOAuth.make(baseUrl, ("k" * 40).getBytes, co.wtf.openspaces.mcp.oauth.GitHubLogin.test("e2e-oauth-user"), c))
 
         // Test auth route - sets cookies for test users
         testAuthRoute = Routes(
@@ -108,7 +109,7 @@ object PlaywrightE2ESpec extends ZIOSpecDefault:
         )
 
         // Combine all routes: static files + test auth + WebSocket + ticket
-        mcpRoutes = co.wtf.openspaces.mcp.OpenSpacesMcp.routes(baseUrl, Some(scheduleEvents.extension)).provideEnvironment(mcpEnv)
+        mcpRoutes = co.wtf.openspaces.mcp.OpenSpacesMcp.routes(baseUrl, mcpOAuth, Some(scheduleEvents.extension)).provideEnvironment(mcpEnv)
         allRoutes = StaticFileRoutes.routes ++ testAuthRoute ++ socketApp.socketRoutes ++ ticketRoutesApp.routes ++ mcpRoutes
 
         // Start server

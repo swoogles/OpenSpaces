@@ -33,6 +33,7 @@ Already done on the Mac: `flyctl` is installed (Homebrew), and the Wiremap plugi
   |---|---|
   | `DATABASE_URL` | Neon string from step 2 (required) |
   | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | from step 3 (required) |
+  | `MCP_TOKEN_SECRET` | `openssl rand -base64 48` (recommended: keeps MCP sign-ins across deploys) |
   | `ADMIN_USERS` | comma-separated GitHub logins; defaults to `swoogles` |
   | `EVENT_LATITUDE`, `EVENT_LONGITUDE` | the venue, for the `weather_forecast` MCP tool (optional) |
   | `SLACK_*` | only if you use the Slack integration (optional) |
@@ -57,12 +58,12 @@ Already done on the Mac: `flyctl` is installed (Homebrew), and the Wiremap plugi
 - [ ] **Slack.** In the Slack app → OAuth & Permissions → Redirect URLs, add
   `https://open-spaces.fly.dev/slack/callback`. Put the `SLACK_*` values in `deploy.env` and re-run step 5.
 
-- [ ] **Connect Claude to the app (MCP).** Create a fine-grained GitHub token with no permissions
-  (GitHub → Settings → Developer settings → Personal access tokens → Fine-grained), then:
-  ```bash
-  claude mcp add --transport http openspaces https://open-spaces.fly.dev/mcp --header "Authorization: Bearer <that token>"
-  ```
-  Try: "what's on my schedule?", "find sessions about testing", "weather for the next 3 days".
+- [ ] **Connect Claude to the app (MCP).** In claude.ai: Settings → Connectors → Add custom connector,
+  URL `https://open-spaces.fly.dev/mcp`. It signs you in with GitHub (OpenSpaces shows a consent page
+  first). ChatGPT's custom connectors work the same way. The GitHub sign-in reuses the OAuth app from
+  step 3 at `/callback/mcp`, which GitHub accepts because it sits under the registered `/callback`.
+  Try: "show me the schedule", "what's on my schedule?", "weather for the next 3 days".
+  Claude Code can also use a GitHub token instead (see the README).
 
 - [ ] **Deploy on every push to main** (GitHub Actions). Not set up; ask Claude when you want it. You
   would add `FLY_API_TOKEN` (from `fly tokens create deploy`) plus the `deploy.env` values as GitHub
