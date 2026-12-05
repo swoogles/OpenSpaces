@@ -293,14 +293,25 @@ object OpenSpacesMcp:
               .map(projectView),
           )
 
-  val server =
+  /** The Apps extension (SEP-1865), declared so hosts that render views offer show_schedule's. */
+  private val appsExtension: McpExtensions[Any] =
+    McpExtensions(McpApps.serverExtension).fold(e => throw IllegalStateException(e.toString), identity)
+
+  /** @param baseUrl the web app's public URL, where the schedule view loads its script and styles */
+  def server(baseUrl: String) =
+    val scheduleApp = ScheduleApp(baseUrl)
     McpServer("openspaces", "1.0.0")
+      .withExtensions(appsExtension)
       .instructions(
         "Read-only view of an open-space unconference: proposed discussion topics and their votes, " +
           "the room/time schedule, social activities, lightning talks and hackathon projects. " +
           "Times are the event's local time. For questions about the user's own plans (\"my sessions\", " +
-          "\"what am I in\"), use my_schedule; it knows who the user is from their token.",
+          "\"what am I in\"), use my_schedule; it knows who the user is from their token. To show the " +
+          "schedule itself, use show_schedule.",
       )
+      .tool(scheduleApp.showSchedule)
+      .tool(scheduleApp.scheduleState)
+      .resource(scheduleApp.view)
       .tool(getMySchedule)
       .tool(findTopicsTool)
       .tool(listTopics)
@@ -328,6 +339,6 @@ object OpenSpacesMcp:
     * then every tool call needs one. The resolver caches logins, so resolving the token here
     * and again in `verify` costs one GitHub call per token.
     */
-  val routes =
-    (server.statelessRoutes @@ StaticBearer.aspect(verify, open = StaticBearer.Handshake))
+  def routes(baseUrl: String) =
+    (server(baseUrl).statelessRoutes @@ StaticBearer.aspect(verify, open = StaticBearer.Handshake))
       .transform(handler => Handler.fromFunctionZIO[Request](request => callerOf(request).flatMap(person => ZIO.scoped(caller.locally(person)(handler(request))))))

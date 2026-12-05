@@ -34,7 +34,7 @@ object McpSpec extends ZIOSpecDefault:
       .addHeader(Header.Custom("MCP-Protocol-Version", "2025-11-25"))
     val withAuth = token.fold(request)(t => request.addHeader(Header.Authorization.Bearer(t)))
     for
-      response <- OpenSpacesMcp.routes.runZIO(withAuth)
+      response <- OpenSpacesMcp.routes("https://openspaces.test").runZIO(withAuth)
       text     <- response.body.asString
       json     <- ZIO.fromEither(text.fromJson[Json]).mapError(e => new Exception(s"$e: $text"))
     yield json
@@ -71,7 +71,7 @@ object McpSpec extends ZIOSpecDefault:
       for json <- rpc("tools/list", token = Some("test_token_alice"))
       yield
         val names = field(json, "result", "tools").flatMap(_.asArray).toList.flatten.flatMap(t => field(t, "name")).collect { case Json.Str(n) => n }
-        assertTrue(names.toSet == Set("my_schedule", "find_topics", "list_topics", "get_schedule", "weather_forecast", "list_activities", "list_lightning_talks", "list_hackathon_projects"))
+        assertTrue(names.toSet == Set("my_schedule", "find_topics", "list_topics", "get_schedule", "weather_forecast", "list_activities", "list_lightning_talks", "list_hackathon_projects", "show_schedule", "schedule_state"))
     },
     test("list_topics filters by scheduled and reports the room") {
       for
@@ -114,6 +114,50 @@ object McpSpec extends ZIOSpecDefault:
         assertTrue(
           days.flatMap(d => field(d, "date")) == List(Json.Str("2026-03-03"), Json.Str("2026-03-04")),
           field(days.head, "conditions").contains(Json.Str("snow")),
+        )
+    },
+    test("show_schedule names its view, and schedule_state is for views only") {
+      for json <- rpc("tools/list", token = Some("test_token_alice"))
+      yield
+        val tools = field(json, "result", "tools").flatMap(_.asArray).toList.flatten
+        def ui(name: String) = tools.find(t => field(t, "name").contains(Json.Str(name))).flatMap(t => field(t, "_meta", "ui"))
+        assertTrue(
+          ui("show_schedule").flatMap(u => field(u, "resourceUri")).contains(Json.Str("ui://openspaces/schedule")),
+          ui("schedule_state").flatMap(u => field(u, "visibility")).contains(Json.Arr(Json.Str("app"))),
+        )
+    },
+    test("the schedule view loads the app's own stylesheet and script, and its CSP allows exactly those") {
+      for json <- rpc("resources/read", Json.Obj("uri" -> Json.Str("ui://openspaces/schedule")), Some("test_token_alice"))
+      yield
+        val item = field(json, "result", "contents").flatMap(_.asArray).flatMap(_.headOption)
+        val html = item.flatMap(i => field(i, "text")).collect { case Json.Str(t) => t }.getOrElse("")
+        val domains = item.flatMap(i => field(i, "_meta", "ui", "csp", "resourceDomains")).flatMap(_.asArray).toList.flatten
+        assertTrue(
+          item.flatMap(i => field(i, "mimeType")).contains(Json.Str("text/html;profile=mcp-app")),
+          html.contains("<base href=\"https://openspaces.test/\">"),
+          html.contains("<script src=\"agentview.js\"></script>"),
+          html.contains("href=\"styles.css\""),
+          domains.contains(Json.Str("https://openspaces.test")),
+        )
+    },
+    test("show_schedule's text is a Markdown schedule with a link to the web app") {
+      for json <- callTool("show_schedule", Json.Obj(), "test_token_alice")
+      yield
+        val text = field(json, "result", "content").flatMap(_.asArray).flatMap(_.headOption).flatMap(c => field(c, "text")).collect { case Json.Str(t) => t }.getOrElse("")
+        assertTrue(
+          text.contains(s"${slot.room.name}: Scheduled topic (alice)"),
+          text.contains("1 proposed topics aren't scheduled yet."),
+          text.contains("https://openspaces.test/#schedule"),
+        )
+    },
+    test("schedule_state sends the shared snapshot, for the caller") {
+      for json <- callTool("schedule_state", Json.Obj(), "test_token_alice")
+      yield
+        val snapshot = field(json, "result", "structuredContent").map(_.toJson).flatMap(_.fromJson[ScheduleSnapshot].toOption)
+        assertTrue(
+          snapshot.flatMap(_.you).contains(Person("alice")),
+          snapshot.map(_.discussionState.data.keySet).contains(state.data.keySet),
+          snapshot.map(_.slots).contains(state.slots),
         )
     },
     test("get_schedule puts the topic in its room and leaves the others empty") {

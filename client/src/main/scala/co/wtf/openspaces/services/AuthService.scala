@@ -15,7 +15,8 @@ object AuthService:
   def getCookie(
     name: String,
   ): Option[String] = {
-    val cookieString = dom.document.cookie
+    // A sandboxed frame (the MCP Apps schedule view) may not read cookies at all: treat that as none.
+    val cookieString = scala.util.Try(dom.document.cookie).getOrElse("")
     val cookies = cookieString.split(";")
 
     cookies.find(_.trim.startsWith(s"$name=")) match {

@@ -1,6 +1,7 @@
 package co.wtf.openspaces
 
 import zio.*
+import neotype.unwrap
 import zio.test.*
 import zio.test.Assertion.*
 import zio.http.*
@@ -63,12 +64,17 @@ object PlaywrightE2ESpec extends ZIOSpecDefault:
   /** Full test server with WebSocket, ticket routes, static files, and test auth.
     * Uses in-memory services (no database required).
     */
-  val embeddedServerLayer: ZLayer[BackendSocketApp & TicketRoutesApp, Throwable, Unit] =
+  type McpEnv = co.wtf.openspaces.github.GitHubTokenResolver & co.wtf.openspaces.db.UserRepository & AdminConfig &
+    DiscussionStore & co.wtf.openspaces.activities.ActivityService & co.wtf.openspaces.lightning_talks.LightningTalkService &
+    co.wtf.openspaces.hackathon.HackathonProjectService & co.wtf.openspaces.weather.WeatherService
+
+  val embeddedServerLayer: ZLayer[BackendSocketApp & TicketRoutesApp & McpEnv, Throwable, Unit] =
     ZLayer.scoped {
       for
         // Get WebSocket and ticket routes from services
         socketApp <- ZIO.service[BackendSocketApp]
         ticketRoutesApp <- ZIO.service[TicketRoutesApp]
+        mcpEnv <- ZIO.environment[McpEnv]
 
         // Test auth route - sets cookies for test users
         testAuthRoute = Routes(
@@ -99,7 +105,8 @@ object PlaywrightE2ESpec extends ZIOSpecDefault:
         )
 
         // Combine all routes: static files + test auth + WebSocket + ticket
-        allRoutes = StaticFileRoutes.routes ++ testAuthRoute ++ socketApp.socketRoutes ++ ticketRoutesApp.routes
+        mcpRoutes = co.wtf.openspaces.mcp.OpenSpacesMcp.routes(baseUrl).provideEnvironment(mcpEnv)
+        allRoutes = StaticFileRoutes.routes ++ testAuthRoute ++ socketApp.socketRoutes ++ ticketRoutesApp.routes ++ mcpRoutes
 
         // Start server
         serverFiber <- Server
@@ -227,6 +234,29 @@ object PlaywrightE2ESpec extends ZIOSpecDefault:
   // ============================================
 
   override def spec = suite("Playwright E2E")(
+    test("the MCP Apps schedule view renders the app's schedule inside a sandboxed host frame") {
+      withPage { page =>
+        for
+          // Same origin as /mcp, as a host's own page would be for its MCP client.
+          _ <- ZIO.attemptBlocking(page.navigate(s"$baseUrl/manifest.webmanifest"))
+          _ <- ZIO.attemptBlocking(page.setContent(McpAppsHost.page))
+          frame <- ZIO.attemptBlocking {
+            val view = page.frameLocator("#view")
+            view.locator(".LinearScheduleView .LinearRoomSlot").first().waitFor()
+            view
+          }
+          rendered <- ZIO.attemptBlocking(frame.locator(".AgentView").innerText())
+          calls <- ZIO.attemptBlocking(page.evaluate("window.hostLog.filter(m => m === 'tools/call').length").toString)
+          log <- ZIO.attemptBlocking(page.evaluate("window.hostLog.join(',')").toString)
+          _ <- ZIO.attemptBlocking(page.screenshot(new Page.ScreenshotOptions().setPath(java.nio.file.Paths.get("target/agentview-e2e.png")).setFullPage(true)))
+        yield assertTrue(
+          rendered.contains("OpenSpaces schedule"),
+          rendered.contains(DiscussionState.exampleWithDiscussions.data.values.filter(_.roomSlot.isDefined).head.topic.unwrap),
+          log.startsWith("ui/initialize,ui/notifications/initialized,"), // nothing before the handshake
+          calls == "1",
+        )
+      }
+    },
     test("server starts and serves index.html") {
       withPage { page =>
         for
@@ -490,5 +520,6 @@ object PlaywrightE2ESpec extends ZIOSpecDefault:
     TestLayers.discussionRepositoryLayer,
     TestLayers.schedulingServiceLayer,
     RandomActionSpawner.layer(initialActive = false),
+    ZLayer.succeed[co.wtf.openspaces.weather.WeatherService]((_, _) => ZIO.succeed(Nil)),
   ) @@ TestAspect.sequential @@ TestAspect.withLiveClock @@ TestAspect.timeout(2.minutes) @@
     (if skipE2E then TestAspect.ignore else TestAspect.identity)

@@ -73,7 +73,7 @@ object Backend extends ZIOAppDefault {
       val slackOAuthRoutes =
         ZIO.serviceWith[Option[SlackOAuthRoutes]](_.map(_.routes).getOrElse(Routes.empty)).run
       val allRoutes = statefulRoutes ++ socketRoutes ++ randomActionRoutes ++ authRoutes ++ slackOAuthRoutes ++ swaggerRoutes ++
-        co.wtf.openspaces.mcp.OpenSpacesMcp.routes
+        co.wtf.openspaces.mcp.OpenSpacesMcp.routes(sys.env.getOrElse("APP_BASE_URL", s"http://localhost:$port"))
 
       // Start the random action spawner (runs in background, controlled via admin API)
       ZIO.serviceWithZIO[RandomActionSpawner](_.startSpawningRandomActions).run
