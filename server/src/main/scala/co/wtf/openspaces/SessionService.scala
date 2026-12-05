@@ -46,7 +46,15 @@ case class SessionService(
   confirmedActionRepository: ConfirmedActionRepository,
   userRepository: UserRepository,
   discussionRepository: DiscussionRepository,
-  channelToUser: Ref[Map[OpenSpacesServerChannel, Person]]):
+  channelToUser: Ref[Map[OpenSpacesServerChannel, Person]],
+  updates: Hub[WebSocketMessageFromServer]):
+
+  /** Every message broadcast to WebSocket clients, published after the server's in-memory state
+    * has applied it. MCP events (`mcp.ScheduleEvents`) follow this to react like a connected client.
+    */
+  def serverUpdates: zio.stream.UStream[WebSocketMessageFromServer] =
+    zio.stream.ZStream.fromHub(updates)
+
 
   def handleMessage(
     message: WebSocketMessageFromClient,
@@ -376,6 +384,7 @@ case class SessionService(
           slackReplyCounts.set(counts).run
         case _ =>
           ZIO.unit.run
+      updates.publish(message).run
       val registryBeforeBroadcast = channelRegistry.get.run
       message match
         case SlackReplyCountsMessage(_) =>
@@ -633,4 +642,6 @@ object SessionService:
           ZIO.service[UserRepository].run,
           ZIO.service[DiscussionRepository].run,
           Ref.make(Map.empty[OpenSpacesServerChannel, Person]).run,
+          // Sliding: a slow follower drops old updates rather than slowing broadcasts.
+          Hub.sliding[WebSocketMessageFromServer](256).run,
         )

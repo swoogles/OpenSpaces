@@ -29,6 +29,10 @@ import zio.schema.annotation.description
   */
 object OpenSpacesMcp:
 
+  /** Everything the MCP routes need. */
+  type Env = GitHubTokenResolver & UserRepository & AdminConfig & DiscussionStore & ActivityService &
+    LightningTalkService & HackathonProjectService & WeatherService
+
   /** The person whose token is on the current request, for tools that answer "my ..." questions.
     * zio-http-mcp only fills in `ctx.principal` in OAuth mode (`.auth(...)`), which GitHub tokens
     * don't fit, so the routes resolve the token themselves and set this for the request.
@@ -297,11 +301,14 @@ object OpenSpacesMcp:
   private val appsExtension: McpExtensions[Any] =
     McpExtensions(McpApps.serverExtension).fold(e => throw IllegalStateException(e.toString), identity)
 
-  /** @param baseUrl the web app's public URL, where the schedule view loads its script and styles */
-  def server(baseUrl: String) =
+  /** @param baseUrl the web app's public URL, where the schedule view loads its script and styles
+    * @param events  schedule change events (none in tests that don't need them)
+    */
+  def server(baseUrl: String, events: Option[McpExtensions[Any]] = None) =
     val scheduleApp = ScheduleApp(baseUrl)
+    val extensions = events.fold(appsExtension)(e => (appsExtension ++ e).fold(err => throw IllegalStateException(err.toString), identity))
     McpServer("openspaces", "1.0.0")
-      .withExtensions(appsExtension)
+      .withExtensions(extensions)
       .instructions(
         "Read-only view of an open-space unconference: proposed discussion topics and their votes, " +
           "the room/time schedule, social activities, lightning talks and hackathon projects. " +
@@ -339,6 +346,6 @@ object OpenSpacesMcp:
     * then every tool call needs one. The resolver caches logins, so resolving the token here
     * and again in `verify` costs one GitHub call per token.
     */
-  def routes(baseUrl: String) =
-    (server(baseUrl).statelessRoutes @@ StaticBearer.aspect(verify, open = StaticBearer.Handshake))
+  def routes(baseUrl: String, events: Option[McpExtensions[Any]] = None) =
+    (server(baseUrl, events).statelessRoutes @@ StaticBearer.aspect(verify, open = StaticBearer.Handshake))
       .transform(handler => Handler.fromFunctionZIO[Request](request => callerOf(request).flatMap(person => ZIO.scoped(caller.locally(person)(handler(request))))))

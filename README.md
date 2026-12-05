@@ -22,6 +22,10 @@ that render views (Claude, ChatGPT) show the schedule with the web app's own com
 `styles.css` (`agentview/`, which reuses `client`'s `LinearScheduleView`); others get a Markdown
 schedule with a link to the web app. The view is read-only.
 
+It also serves MCP events (the `io.modelcontextprotocol/events` extension, poll and push):
+`topic.schedule_changed` (filterable by topic ids), `topic.proposed` and `activity.created`,
+emitted from the same updates the WebSocket broadcasts (`mcp/ScheduleEvents.scala`).
+
 Auth is a GitHub token belonging to someone who has logged in to the app and been approved,
 or an admin. A fine-grained personal access token with no permissions is enough: the server
 only uses it to look up who you are. Connect Claude Code with:

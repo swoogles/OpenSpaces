@@ -2,6 +2,8 @@ package co.wtf.openspaces
 
 import zio.*
 import neotype.unwrap
+import com.jamesward.ziohttp.mcp.{McpEventName, McpEventSignal}
+import com.jamesward.ziohttp.mcp.client.{McpClientConfig, McpEventsClient}
 import zio.test.*
 import zio.test.Assertion.*
 import zio.http.*
@@ -68,13 +70,14 @@ object PlaywrightE2ESpec extends ZIOSpecDefault:
     DiscussionStore & co.wtf.openspaces.activities.ActivityService & co.wtf.openspaces.lightning_talks.LightningTalkService &
     co.wtf.openspaces.hackathon.HackathonProjectService & co.wtf.openspaces.weather.WeatherService
 
-  val embeddedServerLayer: ZLayer[BackendSocketApp & TicketRoutesApp & McpEnv, Throwable, Unit] =
+  val embeddedServerLayer: ZLayer[BackendSocketApp & TicketRoutesApp & McpEnv & co.wtf.openspaces.mcp.ScheduleEvents, Throwable, Unit] =
     ZLayer.scoped {
       for
         // Get WebSocket and ticket routes from services
         socketApp <- ZIO.service[BackendSocketApp]
         ticketRoutesApp <- ZIO.service[TicketRoutesApp]
         mcpEnv <- ZIO.environment[McpEnv]
+        scheduleEvents <- ZIO.service[co.wtf.openspaces.mcp.ScheduleEvents]
 
         // Test auth route - sets cookies for test users
         testAuthRoute = Routes(
@@ -105,7 +108,7 @@ object PlaywrightE2ESpec extends ZIOSpecDefault:
         )
 
         // Combine all routes: static files + test auth + WebSocket + ticket
-        mcpRoutes = co.wtf.openspaces.mcp.OpenSpacesMcp.routes(baseUrl).provideEnvironment(mcpEnv)
+        mcpRoutes = co.wtf.openspaces.mcp.OpenSpacesMcp.routes(baseUrl, Some(scheduleEvents.extension)).provideEnvironment(mcpEnv)
         allRoutes = StaticFileRoutes.routes ++ testAuthRoute ++ socketApp.socketRoutes ++ ticketRoutesApp.routes ++ mcpRoutes
 
         // Start server
@@ -255,6 +258,45 @@ object PlaywrightE2ESpec extends ZIOSpecDefault:
           log.startsWith("ui/initialize,ui/notifications/initialized,"), // nothing before the handshake
           calls == "1",
         )
+      }
+    },
+    test("an MCP subscriber gets activity.created when someone creates an activity in the web app") {
+      val description = "E2E events: sunrise snowshoe"
+      ZIO.scoped {
+        for
+          client   <- McpEventsClient.connect(
+                        McpClientConfig(s"$baseUrl/mcp", headers = Headers(Header.Authorization.Bearer("test_token_mcp-subscriber"))),
+                      )
+          received <- client
+                        .subscribe(McpEventName("activity.created"), zio.json.ast.Json.Obj())
+                        .collect { case McpEventSignal.Event(e) => e.data }
+                        .filter(_.asObject.flatMap(_.get("description")).contains(zio.json.ast.Json.Str(description)))
+                        .take(1)
+                        .runCollect
+                        .fork
+          _        <- ZIO.sleep(500.millis) // let the subscription start
+          _        <- withPage { page =>
+                        for
+                          _ <- authenticate(page, "e2e-events-user")
+                          _ <- goToApp(page)
+                          _ <- waitForElement(page, ".BottomNav", 15.seconds)
+                          _ <- waitUntil(page, _.contains("BottomNav-tab--create"), "plus button", maxDuration = 5.seconds)
+                          _ <- clickElement(page, ".BottomNav-tab--create")
+                          _ <- waitForElement(page, ".CreateSheet--open", 5.seconds)
+                          _ <- clickElement(page, ".CreateSheet-typeBtn:has-text('Activity')")
+                          _ <- waitForElement(page, ".CreateSheet-form", 5.seconds)
+                          _ <- ZIO.attemptBlocking {
+                                 page.locator(".CreateSheet-input[type='text']").fill(description)
+                                 val when = java.time.LocalDateTime.now().plusDays(1).withHour(7).withMinute(0)
+                                 page.locator(".CreateSheet-input[type='datetime-local']")
+                                   .fill(when.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm")))
+                               }
+                          _ <- clickElement(page, ".CreateSheet-submitBtn:has-text('Create Activity')")
+                        yield ()
+                      }
+          events   <- received.join.timeoutFail(new Exception("no activity.created event"))(15.seconds)
+          creator   = events.head.asObject.flatMap(_.get("creator"))
+        yield assertTrue(events.size == 1, creator.contains(zio.json.ast.Json.Str("e2e-events-user")))
       }
     },
     test("server starts and serves index.html") {
@@ -521,5 +563,7 @@ object PlaywrightE2ESpec extends ZIOSpecDefault:
     TestLayers.schedulingServiceLayer,
     RandomActionSpawner.layer(initialActive = false),
     ZLayer.succeed[co.wtf.openspaces.weather.WeatherService]((_, _) => ZIO.succeed(Nil)),
+    co.wtf.openspaces.mcp.ScheduleEvents.layer,
+    Client.default,
   ) @@ TestAspect.sequential @@ TestAspect.withLiveClock @@ TestAspect.timeout(2.minutes) @@
     (if skipE2E then TestAspect.ignore else TestAspect.identity)
