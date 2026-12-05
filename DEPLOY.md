@@ -2,7 +2,7 @@
 
 > **First time?** [SETUP-CHECKLIST.md](SETUP-CHECKLIST.md) lists every remaining step in order, with commands.
 
-Production runs as **one always-on Fly.io machine** (Denver) with a **Neon** Postgres
+Production runs as **one always-on Fly.io machine** (San Jose, `sjc`) with a **Neon** Postgres
 database. Expected cost: about $4/month (Fly 512 MB machine; Neon free plan).
 
 Why exactly one machine: WebSocket sessions, location sharing and the auto-scheduler
@@ -17,7 +17,7 @@ with `--ha=false`. Don't scale it past one machine.
 - Neon account (free plan) at https://neon.com.
 
 ### 2. Database (Neon)
-1. Create a project, region **US East or US West** (closest to Denver is fine either way).
+1. Create a project, region **US East or US West** (production uses AWS US West 2, Oregon, near Fly `sjc`).
 2. Project → **Connect** → copy the connection string. It looks like
    `postgresql://neondb_owner:…@ep-….neon.tech/neondb?sslmode=require`.
    Use the **direct** (non-pooled) string: Flyway migrations need session features.
@@ -30,7 +30,7 @@ GitHub → Settings → Developer settings → OAuth Apps → **New OAuth App**:
 - Homepage URL: `https://<app>.fly.dev`
 - Authorization callback URL: `https://<app>.fly.dev/callback`
 
-`<app>` is the Fly app name (default `open-spaces`; pick another if Fly says it's taken).
+`<app>` is the Fly app name (production: `openspaces`).
 Copy the Client ID and generate a Client Secret.
 
 Keep your local-development OAuth app separate: an OAuth app has one callback host.

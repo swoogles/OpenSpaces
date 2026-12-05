@@ -33,12 +33,12 @@ emitted from the same updates the WebSocket broadcasts (`mcp/ScheduleEvents.scal
 
 Sign-in is OAuth 2.1 (the MCP authorization spec): the app is its own authorization server, with
 GitHub as the login (`mcp/oauth/`), so claude.ai and ChatGPT custom connectors just need the URL
-`https://open-spaces.fly.dev/mcp`. Only approved users and admins get in. Tokens are signed with
+`https://openspaces.fly.dev/mcp`. Only approved users and admins get in. Tokens are signed with
 `MCP_TOKEN_SECRET`, not stored. A GitHub token also works as a bearer token, e.g. for Claude Code
 (a fine-grained personal access token with no permissions is enough):
 
 ```bash
-claude mcp add --transport http openspaces https://open-spaces.fly.dev/mcp --header "Authorization: Bearer $GITHUB_TOKEN"
+claude mcp add --transport http openspaces https://openspaces.fly.dev/mcp --header "Authorization: Bearer $GITHUB_TOKEN"
 ```
 
 ---

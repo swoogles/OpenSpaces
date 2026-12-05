@@ -58,5 +58,5 @@ If you change one of these, update this file.
 
 ## Shutting Fly down afterwards
 Once Heroku is serving traffic, stop paying for Fly:
-`fly scale count 0 --app open-spaces`, or `fly apps destroy open-spaces` for good.
+`fly scale count 0 --app openspaces`, or `fly apps destroy openspaces` for good.
 The Fly files (`Dockerfile`, `fly.toml`, `scripts/fly-setup.sh`) can stay.

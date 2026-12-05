@@ -19,8 +19,8 @@ Already done on the Mac: `flyctl` is installed (Homebrew), and the Wiremap plugi
   `postgresql://…neon.tech/neondb?sslmode=require`. Nothing to import: the schema is created on first start.
 
 - [ ] **3. GitHub OAuth app for production.** GitHub → Settings → Developer settings → OAuth Apps → New OAuth App:
-  - Homepage URL: `https://open-spaces.fly.dev`
-  - Authorization callback URL: `https://open-spaces.fly.dev/callback`
+  - Homepage URL: `https://openspaces.fly.dev`
+  - Authorization callback URL: `https://openspaces.fly.dev/callback`
 
   Copy the Client ID; generate a Client Secret. (If Fly says `open-spaces` is taken in step 5, use the
   name you pick there in both URLs.)
@@ -49,17 +49,17 @@ Already done on the Mac: `flyctl` is installed (Homebrew), and the Wiremap plugi
 
 - [ ] **6. Check it.**
   ```bash
-  curl -s https://open-spaces.fly.dev/api/version     # prints the deployed commit
+  curl -s https://openspaces.fly.dev/api/version     # prints the deployed commit
   ```
-  Then open https://open-spaces.fly.dev on your phone and sign in with GitHub.
+  Then open https://openspaces.fly.dev on your phone and sign in with GitHub.
 
 ## Optional
 
 - [ ] **Slack.** In the Slack app → OAuth & Permissions → Redirect URLs, add
-  `https://open-spaces.fly.dev/slack/callback`. Put the `SLACK_*` values in `deploy.env` and re-run step 5.
+  `https://openspaces.fly.dev/slack/callback`. Put the `SLACK_*` values in `deploy.env` and re-run step 5.
 
 - [ ] **Connect Claude to the app (MCP).** In claude.ai: Settings → Connectors → Add custom connector,
-  URL `https://open-spaces.fly.dev/mcp`. It signs you in with GitHub (OpenSpaces shows a consent page
+  URL `https://openspaces.fly.dev/mcp`. It signs you in with GitHub (OpenSpaces shows a consent page
   first). ChatGPT's custom connectors work the same way. The GitHub sign-in reuses the OAuth app from
   step 3 at `/callback/mcp`, which GitHub accepts because it sits under the registered `/callback`.
   Try: "show me the schedule", "what's on my schedule?", "weather for the next 3 days".
@@ -69,7 +69,7 @@ Already done on the Mac: `flyctl` is installed (Homebrew), and the Wiremap plugi
   chaos" (the `set_chaos` tool): one random schedule change every 10 seconds, so the schedule view, the
   live updates and the events all visibly react. "Turn off schedule chaos" stops it. Without an agent:
   ```bash
-  curl -X POST -H "Authorization: Bearer $GITHUB_TOKEN" https://open-spaces.fly.dev/api/admin/schedule-chaos/toggle
+  curl -X POST -H "Authorization: Bearer $GITHUB_TOKEN" https://openspaces.fly.dev/api/admin/schedule-chaos/toggle
   ```
   Admin endpoints need an admin's GitHub token; they refuse everyone else.
 
