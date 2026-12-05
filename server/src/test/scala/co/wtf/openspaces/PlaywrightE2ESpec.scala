@@ -439,7 +439,7 @@ object PlaywrightE2ESpec extends ZIOSpecDefault:
               hasContinuousDeploymentTopic || hasEmotionalEnergyTopic || hasCoffeeTopic
             },
             description = "server-seeded discussion topics to appear",
-            maxDuration = 10.seconds,
+            maxDuration = 20.seconds, // the first sync can be slow while the whole suite runs in one JVM
           )
 
           // Verify UI elements are present
