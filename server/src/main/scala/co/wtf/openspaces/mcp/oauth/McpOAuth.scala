@@ -119,9 +119,16 @@ final class McpOAuth(
       case (Some(clientId), Some(redirectUri)) =>
         clients.resolve(clientId).either.flatMap {
           // Without a trusted client and redirect URI, never redirect: show the error instead.
-          case Left(message) => ZIO.succeed(page(Status.BadRequest, "Can't sign in", s"This app isn't recognized: $message."))
+          case Left(message) =>
+            ZIO.logAnnotate(LogAnnotation("stage", "resolve_client"), LogAnnotation("client_id", clientId), LogAnnotation("reason", message))(
+              ZIO.logWarning("MCP sign-in refused: client not recognized"),
+            ).as(page(Status.BadRequest, "Can't sign in", s"This app isn't recognized: $message."))
           case Right(client) if !client.redirectUris.contains(redirectUri) =>
-            ZIO.succeed(page(Status.BadRequest, "Can't sign in", "This app asked to return to an address it didn't register."))
+            ZIO.logAnnotate(
+              LogAnnotation("stage", "check_redirect"), LogAnnotation("client_id", clientId),
+              LogAnnotation("redirect_uri", redirectUri), LogAnnotation("registered", client.redirectUris.mkString(" ")),
+            )(ZIO.logWarning("MCP sign-in refused: redirect URI not registered"))
+              .as(page(Status.BadRequest, "Can't sign in", "This app asked to return to an address it didn't register."))
           case Right(client) =>
             val back = redirectWith(redirectUri, q("state")) _
             if !q("response_type").contains("code") then ZIO.succeed(back("unsupported_response_type", "only the code flow is supported"))

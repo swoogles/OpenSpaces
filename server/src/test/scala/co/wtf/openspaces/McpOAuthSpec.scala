@@ -120,6 +120,12 @@ object McpOAuthSpec extends ZIOSpecDefault:
           !SignedTokens.pkceMatches("short", SignedTokens.pkceChallenge("short")),
         )
       },
+      test("claude.ai's client is pinned, so it resolves without fetching its (Cloudflare-guarded) document") {
+        for
+          resolver <- ZIO.serviceWithZIO[Client](ClientResolver.make(tokens, _))
+          claude   <- resolver.resolve("https://claude.ai/oauth/mcp-oauth-client-metadata")
+        yield assertTrue(claude.redirectUris == List("https://claude.ai/api/mcp/auth_callback"), claude.name == "Claude")
+      },
       test("registration accepts https and loopback http redirects, public clients only") {
         assertTrue(
           ClientResolver.acceptableRedirect("https://claude.ai/api/mcp/auth_callback"),

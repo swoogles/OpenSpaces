@@ -31,6 +31,7 @@ final class ClientResolver(
     if clientId.startsWith(Purpose.Client.prefix) then
       ZIO.fromEither(tokens.verify[RegisteredClient](Purpose.Client, clientId))
         .mapBoth(_ => "unknown client", c => KnownClient(clientId, c.clientName.getOrElse("An MCP client"), c.redirectUris))
+    else if pinned.contains(clientId) then ZIO.succeed(pinned(clientId))
     else if clientId.startsWith("https://") || clientId.startsWith("http://") then metadataDocument(clientId)
     else ZIO.fail("unknown client")
 
@@ -70,7 +71,11 @@ final class ClientResolver(
                       case message: String => message
                       case other           => s"client metadata fetch failed: $other"
                     }
-      _        <- ZIO.fail(s"client metadata returned ${response.status.code}").when(response.status != Status.Ok)
+      _        <- ZIO.fail {
+                    val challenged = response.rawHeader("cf-mitigated").isDefined
+                    s"client metadata returned ${response.status.code}" +
+                      (if challenged then " (Cloudflare challenged this server's network; pin the client in ClientResolver.pinned)" else "")
+                  }.when(response.status != Status.Ok)
       body     <- response.body.asString.orElseFail("client metadata unreadable")
       _        <- ZIO.fail("client metadata too large").when(body.length > 64 * 1024)
       doc      <- ZIO.fromEither(body.fromJson[Json.Obj]).orElseFail("client metadata isn't a JSON object")
@@ -81,6 +86,19 @@ final class ClientResolver(
     yield KnownClient(url, doc.get("client_name").flatMap(_.asString).map(_.take(100)).getOrElse(host), uris)
 
 object ClientResolver:
+  /** Metadata documents copied from their publishers, used instead of fetching. claude.ai serves
+    * its document behind a Cloudflare challenge that refuses datacenter networks (Fly included),
+    * so it can't be fetched from production. Pinning is safe: the redirect URIs stay on the
+    * publisher's own domain. Refresh from the URL if a client changes its callback.
+    */
+  val pinned: Map[String, KnownClient] = List(
+    KnownClient(
+      "https://claude.ai/oauth/mcp-oauth-client-metadata",
+      "Claude",
+      List("https://claude.ai/api/mcp/auth_callback"),
+    ),
+  ).map(c => c.clientId -> c).toMap
+
   def make(tokens: SignedTokens, client: Client, allowLoopbackMetadata: Boolean = false): UIO[ClientResolver] =
     Ref.make(Map.empty[String, (KnownClient, java.time.Instant)]).map(ClientResolver(tokens, client, _, allowLoopbackMetadata))
 
