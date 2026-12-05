@@ -311,3 +311,17 @@ object TestLayers:
     def truncate: Task[Unit] = ZIO.unit
     def updateSlackThread(topicId: Long, channelId: String, threadTs: String, permalink: String): Task[Unit] = ZIO.unit
     def updateRoomSlot(topicId: Long, roomId: Option[Int], timeSlotId: Option[Int]): Task[Unit] = ZIO.unit
+/** Chaos switches in a Ref, for tests of what turns them on. */
+object TestChaosControl:
+  val layer: ULayer[ChaosControl] =
+    ZLayer.fromZIO(Ref.make(ChaosControl.Status(false, false, false)).map { state =>
+      new ChaosControl:
+        def status: UIO[ChaosControl.Status] = state.get
+        def set(mode: ChaosControl.Mode, on: Boolean): UIO[ChaosControl.Status] =
+          state.updateAndGet(s =>
+            mode match
+              case ChaosControl.Mode.Schedule  => s.copy(schedule = on)
+              case ChaosControl.Mode.Full      => s.copy(full = on)
+              case ChaosControl.Mode.Hackathon => s.copy(hackathon = on)
+          )
+    })

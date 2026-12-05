@@ -19,7 +19,17 @@ case class RandomActionSpawner(
   confirmedActionRepository: ConfirmedActionRepository,
   chaosActiveRef: Ref[Boolean],
   scheduleChaosActiveRef: Ref[Boolean],
-  hackathonChaosActiveRef: Ref[Boolean]):
+  hackathonChaosActiveRef: Ref[Boolean]) extends ChaosControl:
+
+  def status: UIO[ChaosControl.Status] =
+    (isScheduleChaosActive <*> isChaosActive <*> isHackathonChaosActive).map(ChaosControl.Status.apply)
+
+  def set(mode: ChaosControl.Mode, on: Boolean): UIO[ChaosControl.Status] =
+    (mode match
+      case ChaosControl.Mode.Schedule  => scheduleChaosActiveRef.set(on)
+      case ChaosControl.Mode.Full      => chaosActiveRef.set(on)
+      case ChaosControl.Mode.Hackathon => hackathonChaosActiveRef.set(on)
+    ) *> ZIO.logInfo(s"Chaos $mode set to $on") *> status
   
   import co.wtf.openspaces.RandomActionApi._
 

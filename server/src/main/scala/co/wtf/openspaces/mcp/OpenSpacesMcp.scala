@@ -31,7 +31,8 @@ object OpenSpacesMcp:
 
   /** Everything the MCP routes need. */
   type Env = GitHubTokenResolver & UserRepository & AdminConfig & DiscussionStore & ActivityService &
-    LightningTalkService & HackathonProjectService & WeatherService & co.wtf.openspaces.auth.AuthenticatedTicketService
+    LightningTalkService & HackathonProjectService & WeatherService & co.wtf.openspaces.auth.AuthenticatedTicketService &
+    co.wtf.openspaces.ChaosControl
 
   /** The person whose token is on the current request, for tools that answer "my ..." questions.
     * zio-http-mcp only fills in `ctx.principal` in OAuth mode (`.auth(...)`), which GitHub tokens
@@ -258,6 +259,30 @@ object OpenSpacesMcp:
           result <- ZIO.serviceWithZIO[WeatherService](_.dailyForecast(start, days)).mapError(ToolError(_))
         yield WeatherForecast(result)
 
+  case class ChaosRequest(
+    @description("schedule: a random schedule change every 10 seconds; full: random votes, topics and activities about every second; hackathon: random hackathon project changes.")
+    mode: String,
+    @description("true to start, false to stop.")
+    on: Boolean,
+  ) derives Schema
+
+  case class ChaosStatus(schedule: Boolean, full: Boolean, hackathon: Boolean) derives Schema
+
+  val setChaos =
+    McpTool("set_chaos")
+      .description("Admins only: turn the app's chaos modes on or off, to watch the schedule change live (demos, testing).")
+      .annotations(readOnly = OptBool.False, destructive = OptBool.False, idempotent = OptBool.True, openWorld = OptBool.False)
+      .handle[co.wtf.openspaces.ChaosControl & AdminConfig, ToolError, ChaosRequest, ChaosStatus]: request =>
+        import co.wtf.openspaces.ChaosControl
+        for
+          who   <- caller.get
+          admin <- ZIO.serviceWith[AdminConfig](config => who.exists(p => config.isAdmin(p.unwrap)))
+          _     <- ZIO.fail(ToolError("Only OpenSpaces admins can change chaos modes.")).unless(admin)
+          mode  <- ZIO.fromOption(ChaosControl.Mode.values.find(_.toString.equalsIgnoreCase(request.mode.trim)))
+                     .orElseFail(ToolError(s"Unknown mode '${request.mode}': use schedule, full or hackathon."))
+          now   <- ZIO.serviceWithZIO[ChaosControl](_.set(mode, request.on))
+        yield ChaosStatus(now.schedule, now.full, now.hackathon)
+
   val getSchedule =
     readOnlyTool("get_schedule")
       .description("The open-space schedule grid: every day, time slot and room, with the topic in each room if any.")
@@ -320,6 +345,7 @@ object OpenSpacesMcp:
       .tool(scheduleApp.showSchedule)
       .tool(scheduleApp.scheduleState)
       .tool(scheduleApp.liveTicket)
+      .tool(setChaos)
       .resource(scheduleApp.view)
       .tool(getMySchedule)
       .tool(findTopicsTool)

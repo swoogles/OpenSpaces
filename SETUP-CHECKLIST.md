@@ -65,6 +65,14 @@ Already done on the Mac: `flyctl` is installed (Homebrew), and the Wiremap plugi
   Try: "show me the schedule", "what's on my schedule?", "weather for the next 3 days".
   Claude Code can also use a GitHub token instead (see the README).
 
+- [ ] **See it move: schedule chaos.** As an admin (`ADMIN_USERS`), ask your agent "turn on schedule
+  chaos" (the `set_chaos` tool): one random schedule change every 10 seconds, so the schedule view, the
+  live updates and the events all visibly react. "Turn off schedule chaos" stops it. Without an agent:
+  ```bash
+  curl -X POST -H "Authorization: Bearer $GITHUB_TOKEN" https://open-spaces.fly.dev/api/admin/schedule-chaos/toggle
+  ```
+  Admin endpoints need an admin's GitHub token; they refuse everyone else.
+
 - [ ] **Deploy on every push to main** (GitHub Actions). Not set up; ask Claude when you want it. You
   would add `FLY_API_TOKEN` (from `fly tokens create deploy`) plus the `deploy.env` values as GitHub
   repository secrets.

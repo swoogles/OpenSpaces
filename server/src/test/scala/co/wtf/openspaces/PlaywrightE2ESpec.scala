@@ -598,6 +598,7 @@ object PlaywrightE2ESpec extends ZIOSpecDefault:
     TestLayers.discussionRepositoryLayer,
     TestLayers.schedulingServiceLayer,
     RandomActionSpawner.layer(initialActive = false),
+    ChaosControl.fromSpawner,
     ZLayer.succeed[co.wtf.openspaces.weather.WeatherService]((_, _) => ZIO.succeed(Nil)),
     co.wtf.openspaces.mcp.ScheduleEvents.layer,
     Client.default,

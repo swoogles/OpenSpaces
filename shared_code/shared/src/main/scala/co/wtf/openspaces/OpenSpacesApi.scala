@@ -127,14 +127,17 @@ object RandomActionApi {
 
   val runScheduling =
     Endpoint(RoutePattern.POST / "api" / "admin" / "schedule")
+      .header[String]("Authorization")
       .out[ScheduleResult]
 
   val clearSchedule =
     Endpoint(RoutePattern.POST / "api" / "admin" / "schedule" / "clear")
+      .header[String]("Authorization")
       .out[ClearScheduleResult]
 
   val reloadState =
     Endpoint(RoutePattern.POST / "api" / "admin" / "state" / "reload")
+      .header[String]("Authorization")
       .out[ReloadStateResult]
 
   val hackathonChaosGet =
@@ -153,17 +156,20 @@ object RandomActionApi {
   val authStatusGet =
     Endpoint(RoutePattern.GET / "api" / "auth" / "status")
       .query[String](HttpCodec.query[String]("username"))
+      .header[String]("Authorization")
       .out[AuthStatusResponse]
 
   val approveUserPost =
     Endpoint(RoutePattern.POST / "api" / "admin" / "users" / "approve")
       .query[String](HttpCodec.query[String]("adminUsername"))
+      .header[String]("Authorization")
       .in[ApproveUserRequest]
       .out[UserActionResult]
 
   val revokeUserPost =
     Endpoint(RoutePattern.POST / "api" / "admin" / "users" / "revoke")
       .query[String](HttpCodec.query[String]("adminUsername"))
+      .header[String]("Authorization")
       .in[RevokeUserRequest]
       .out[UserActionResult]
 
@@ -210,8 +216,12 @@ object RandomActionApi {
     )
 }
 
+/** @param accessToken the signed-in user's GitHub token: admin calls send it, and the server
+  *                    checks it (the admin endpoints trust nothing else)
+  */
 case class RandomActionClient(
-executor: EndpointExecutor[Any, Unit, zio.Scope]
+executor: EndpointExecutor[Any, Unit, zio.Scope],
+accessToken: () => String = () => "",
 ) {
 
   import zio._
@@ -253,6 +263,8 @@ executor: EndpointExecutor[Any, Unit, zio.Scope]
   }
   }
     
+  private def bearer: String = s"Bearer ${accessToken()}"
+
   def  randomScheduleActionToggle: Future[ActiveStatus] = {
     futureDumb(RandomActionApi.randomScheduleToggle.apply(()))
   }
@@ -264,13 +276,13 @@ executor: EndpointExecutor[Any, Unit, zio.Scope]
     futureDumb(RandomActionApi.deleteAllRandomUsersRecords.apply(()))
 
   def runScheduling: Future[ScheduleResult] =
-    futureDumb(RandomActionApi.runScheduling.apply(()))
+    futureDumb(RandomActionApi.runScheduling.apply(bearer))
 
   def clearSchedule: Future[ClearScheduleResult] =
-    futureDumb(RandomActionApi.clearSchedule.apply(()))
+    futureDumb(RandomActionApi.clearSchedule.apply(bearer))
 
   def reloadState: Future[ReloadStateResult] =
-    futureDumb(RandomActionApi.reloadState.apply(()))
+    futureDumb(RandomActionApi.reloadState.apply(bearer))
 
   def hackathonChaosStatus: Future[ActiveStatus] =
     futureDumb(RandomActionApi.hackathonChaosGet.apply(()))
@@ -279,13 +291,13 @@ executor: EndpointExecutor[Any, Unit, zio.Scope]
     futureDumb(RandomActionApi.hackathonChaosToggle.apply(()))
 
   def authStatus(username: String): Future[AuthStatusResponse] =
-    futureDumb(RandomActionApi.authStatusGet.apply(username))
+    futureDumb(RandomActionApi.authStatusGet.apply((username, bearer)))
 
   def approveUser(adminUsername: String, username: String): Future[UserActionResult] =
-    futureDumb(RandomActionApi.approveUserPost.apply((adminUsername, ApproveUserRequest(username))))
+    futureDumb(RandomActionApi.approveUserPost.apply((adminUsername, bearer, ApproveUserRequest(username))))
 
   def revokeUser(adminUsername: String, username: String): Future[UserActionResult] =
-    futureDumb(RandomActionApi.revokeUserPost.apply((adminUsername, RevokeUserRequest(username))))
+    futureDumb(RandomActionApi.revokeUserPost.apply((adminUsername, bearer, RevokeUserRequest(username))))
 
   def adminTopics(adminUsername: String): Future[AdminTopicsResponse] =
     futureDumb(RandomActionApi.adminTopicsGet.apply(adminUsername))

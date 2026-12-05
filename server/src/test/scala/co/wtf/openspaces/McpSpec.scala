@@ -79,7 +79,7 @@ object McpSpec extends ZIOSpecDefault:
       for json <- rpc("tools/list", token = Some("test_token_alice"))
       yield
         val names = field(json, "result", "tools").flatMap(_.asArray).toList.flatten.flatMap(t => field(t, "name")).collect { case Json.Str(n) => n }
-        assertTrue(names.toSet == Set("my_schedule", "find_topics", "list_topics", "get_schedule", "weather_forecast", "list_activities", "list_lightning_talks", "list_hackathon_projects", "show_schedule", "schedule_state", "live_ticket"))
+        assertTrue(names.toSet == Set("my_schedule", "find_topics", "list_topics", "get_schedule", "weather_forecast", "list_activities", "list_lightning_talks", "list_hackathon_projects", "show_schedule", "schedule_state", "live_ticket", "set_chaos"))
     },
     test("list_topics filters by scheduled and reports the room") {
       for
@@ -159,6 +159,20 @@ object McpSpec extends ZIOSpecDefault:
           text.contains("https://openspaces.test/#schedule"),
         )
     },
+    test("set_chaos: refused for non-admins, applied for an admin, unknown modes rejected") {
+      val request = (mode: String, on: Boolean) => Json.Obj("mode" -> Json.Str(mode), "on" -> Json.Bool(on))
+      for
+        alice   <- callTool("set_chaos", request("schedule", true), "test_token_alice")
+        boss    <- callTool("set_chaos", request("Schedule", true), "test_token_boss")
+        unknown <- callTool("set_chaos", request("everything", true), "test_token_boss")
+        status  <- ZIO.serviceWithZIO[ChaosControl](_.status)
+      yield assertTrue(
+        field(alice, "result", "isError").contains(Json.Bool(true)),
+        field(boss, "result", "structuredContent", "schedule").contains(Json.Bool(true)),
+        field(unknown, "result", "isError").contains(Json.Bool(true)),
+        status == ChaosControl.Status(schedule = true, full = false, hackathon = false),
+      )
+    },
     test("live_ticket gives the caller a WebSocket ticket for the app's socket") {
       for
         json    <- callTool("live_ticket", Json.Obj(), "test_token_alice")
@@ -195,7 +209,7 @@ object McpSpec extends ZIOSpecDefault:
     TestLayers.lightningTalkServiceLayer,
     TestLayers.hackathonProjectServiceLayer,
     TestLayers.userRepositoryLayer, // usernames starting with "pending" are not approved
-    co.wtf.openspaces.auth.AuthenticatedTicketService.layer,
+    co.wtf.openspaces.auth.AuthenticatedTicketService.layer, TestChaosControl.layer,
     GitHubTokenResolver.testLayer,  // test_token_<login> resolves to <login>
     ZLayer.succeed(AdminConfig(Set("boss"), "access-requests")),
     // A stand-in forecast: one snowy day per requested day, starting at `start`.

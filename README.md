@@ -23,6 +23,9 @@ that render views (Claude, ChatGPT) show the schedule with the web app's own com
 schedule with a link to the web app. The view is read-only, and live: it follows the app's WebSocket
 with a ticket from the app-only `live_ticket` tool, like the web app does.
 
+Admins also get `set_chaos` (schedule, full or hackathon chaos on or off), to watch it all react.
+Every `/api/admin/*` endpoint requires an admin's GitHub token (`auth/AdminGuard.scala`).
+
 It also serves MCP events (the `io.modelcontextprotocol/events` extension: poll, push, and webhooks
 for signed-in callers, kept in memory for up to an hour between refreshes, ChatGPT's dialect included):
 `topic.schedule_changed` (filterable by topic ids), `topic.proposed` and `activity.created`,

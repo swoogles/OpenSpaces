@@ -1,6 +1,6 @@
 package co.wtf.openspaces
 
-import co.wtf.openspaces.auth.{AdminConfig, AuthenticatedTicketService, AuthRoutes}
+import co.wtf.openspaces.auth.{AdminConfig, AdminGuard, AuthenticatedTicketService, AuthRoutes}
 import co.wtf.openspaces.db._
 import co.wtf.openspaces.discussions.SchedulingService
 import co.wtf.openspaces.github.GitHubProfileService
@@ -78,7 +78,8 @@ object Backend extends ZIOAppDefault {
       // Slack OAuth routes are optional - only available if SLACK_CLIENT_ID is configured
       val slackOAuthRoutes =
         ZIO.serviceWith[Option[SlackOAuthRoutes]](_.map(_.routes).getOrElse(Routes.empty)).run
-      val allRoutes = statefulRoutes ++ socketRoutes ++ randomActionRoutes ++ authRoutes ++ slackOAuthRoutes ++ swaggerRoutes ++
+      // Admin endpoints need a verified admin's GitHub token (AdminGuard), not a claimed username.
+      val allRoutes = statefulRoutes ++ socketRoutes ++ AdminGuard(randomActionRoutes ++ authRoutes) ++ slackOAuthRoutes ++ swaggerRoutes ++
         co.wtf.openspaces.mcp.OpenSpacesMcp.routes(publicUrl, mcpOAuth, Some(mcpEvents.value))
 
       // Start the random action spawner (runs in background, controlled via admin API)
@@ -119,6 +120,7 @@ object Backend extends ZIOAppDefault {
       ActivityService.layer,
       LocationService.layer,
       RandomActionSpawner.layer(initialActive = false),
+      ChaosControl.fromSpawner,
       GlyphiconService.layer,
       Client.default,
       AuthenticatedTicketService.layer,

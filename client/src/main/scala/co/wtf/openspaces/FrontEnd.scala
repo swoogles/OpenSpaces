@@ -272,7 +272,7 @@ object FrontEnd extends ZIOAppDefault{
     AuthService.getCookie("access_token").isDefined ||
       AuthService.getCookie("access_token_expires_at").isDefined ||
       AuthService.getCookie("github_username").isDefined
-  val randomActionClient = RandomActionClient(executor)
+  val randomActionClient = RandomActionClient(executor, () => AuthService.getCookie("access_token").getOrElse(""))
 
   val app =
     div(

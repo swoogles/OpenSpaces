@@ -19,11 +19,13 @@ case class AuthRoutes(
 
   val routes: Routes[Any, Response] =
     Routes(
-      authStatusGet.implement { username =>
+      authStatusGet.implement { case (username, _) =>
         for
           userOpt <- userRepository.findByUsername(username).orDie
-          isAdmin = adminConfig.isAdmin(username)
-          approved = userOpt.exists(_.approved) || isAdmin // Admins are always approved
+          // Only the verified caller (AdminGuard) counts: a username in the query proves nothing.
+          verified <- AdminGuard.caller.get
+          isAdmin = verified.contains(username) && adminConfig.isAdmin(username)
+          approved = userOpt.exists(_.approved) || adminConfig.isAdmin(username) // Admins are always approved
           slackLinked = userOpt.exists(u => u.slackUserId.isDefined && u.slackAccessToken.isDefined)
           pendingUsers <- if isAdmin then
             userRepository.findPendingUsers.map(users =>
@@ -52,8 +54,9 @@ case class AuthRoutes(
         )
       },
 
-      approveUserPost.implement { case (adminUsername, request) =>
-        if !adminConfig.isAdmin(adminUsername) then
+      approveUserPost.implement { case (_, _, request) =>
+        AdminGuard.caller.get.flatMap { verified =>
+        if !verified.exists(adminConfig.isAdmin) then
           ZIO.succeed(UserActionResult(false, "Unauthorized: Only admins can approve users"))
         else
           (for
@@ -66,10 +69,12 @@ case class AuthRoutes(
             if success then UserActionResult(true, s"User ${request.username} approved")
             else UserActionResult(false, s"User ${request.username} not found or already approved")
           ).orDie
+        }
       },
 
-      revokeUserPost.implement { case (adminUsername, request) =>
-        if !adminConfig.isAdmin(adminUsername) then
+      revokeUserPost.implement { case (_, _, request) =>
+        AdminGuard.caller.get.flatMap { verified =>
+        if !verified.exists(adminConfig.isAdmin) then
           ZIO.succeed(UserActionResult(false, "Unauthorized: Only admins can revoke users"))
         else if adminConfig.isAdmin(request.username) then
           ZIO.succeed(UserActionResult(false, "Cannot revoke admin users"))
@@ -83,6 +88,7 @@ case class AuthRoutes(
             if success then UserActionResult(true, s"User ${request.username} revoked")
             else UserActionResult(false, s"User ${request.username} not found or already revoked")
           ).orDie
+        }
       },
 
       Method.GET / "api" / "admin" / "topics" ->
