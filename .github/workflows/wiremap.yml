@@ -1,0 +1,86 @@
+# On every pull request: validate the Wiremap model (wiremap/) and post what the PR changes in the
+# architecture as one PR comment, kept up to date on each push. The model itself is updated by the
+# agent making the change (see AGENTS.md); this workflow reports it and fails when it is invalid.
+name: Wiremap
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: wiremap-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  architecture:
+    runs-on: ubuntu-latest
+    env:
+      WIREMAP_VERSION: v0.1.0
+      # install.sh at the v0.1.0 tag's commit; it verifies the release download's sha256.
+      WIREMAP_INSTALLER: https://raw.githubusercontent.com/ghostdogpr/wiremap/087cb4f3b2bddff1919fd791cf61c7ae5e986061/install.sh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install wiremap
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL "$WIREMAP_INSTALLER" | WIREMAP_INSTALL_DIR="$RUNNER_TEMP/bin" sh
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Check and report
+        id: wiremap
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set +e
+          wiremap check > "$RUNNER_TEMP/check.txt" 2>&1
+          check_status=$?
+          set -e
+          echo "check_status=$check_status" >> "$GITHUB_OUTPUT"
+
+          # The model as of the PR's base. A base without wiremap/ reports everything as added.
+          git worktree add --detach "$RUNNER_TEMP/base" "$BASE_SHA"
+          wiremap report --base "$RUNNER_TEMP/base" --link > "$RUNNER_TEMP/report.md"
+
+          {
+            echo '<!-- wiremap-report -->'
+            cat "$RUNNER_TEMP/report.md"
+            echo
+            if [ "$check_status" -eq 0 ]; then
+              echo '_`wiremap check` passed._'
+            else
+              echo '**`wiremap check` failed:**'
+              echo '```'
+              head -c 20000 "$RUNNER_TEMP/check.txt"
+              echo '```'
+            fi
+            echo
+            echo "<sub>Wiremap $WIREMAP_VERSION · the model is updated with the change (AGENTS.md); the viewer link carries the change after its #, so it never reaches a server.</sub>"
+          } > "$RUNNER_TEMP/comment.md"
+          cat "$RUNNER_TEMP/comment.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # A PR from a fork gets a read-only token: its report is in the job summary instead.
+      - name: Post or update the PR comment
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq '[.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- wiremap-report -->")))][0].id // empty')
+          if [ -n "$existing" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing" -F body=@"$RUNNER_TEMP/comment.md" > /dev/null
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@"$RUNNER_TEMP/comment.md" > /dev/null
+          fi
+
+      - name: Fail on an invalid model
+        if: steps.wiremap.outputs.check_status != '0'
+        run: |
+          cat "$RUNNER_TEMP/check.txt"
+          exit 1
