@@ -33,7 +33,10 @@ final class McpOAuth(
 
   val issuer: String = baseUrl.stripSuffix("/")
   val resource: String = s"$issuer/mcp"
-  private val githubCallback = s"$issuer/callback/mcp"
+  // GitHub sends people back to the OAuth app's one registered callback, `/callback`, exactly:
+  // GitHub refused `/callback/mcp` even though its docs allow sub-paths. `/callback` hands MCP
+  // sign-ins (state starting `osp_`) on to `/callback/mcp`; see [[McpOAuth.forwardGitHubCallback]].
+  private val githubCallback = s"$issuer/callback"
 
   val metadata: Json.Obj = Json.Obj(
     "issuer"                                        -> Json.Str(issuer),
@@ -179,7 +182,11 @@ final class McpOAuth(
             now     <- Clock.instant
             _       <- ZIO.fail("expired").when(pending.expiresAt < now.getEpochSecond)
             code    <- ZIO.fromOption(q("code")).orElseFail("GitHub didn't sign you in")
-            login   <- github.exchange(code, githubCallback).orElseFail("GitHub sign-in failed")
+            login   <- github.exchange(code, githubCallback).tapError(e =>
+                         ZIO.logAnnotate(LogAnnotation("stage", "github_exchange"), LogAnnotation("client_id", pending.clientId), LogAnnotation("reason", String.valueOf(e.getMessage)))(
+                           ZIO.logWarning("MCP sign-in: GitHub code exchange failed"),
+                         ),
+                       ).orElseFail("GitHub sign-in failed")
             allowed <- isAllowed(login)
             _       <- ZIO.fail(s"$login isn't approved for OpenSpaces yet. Sign in to the app to request access.").unless(allowed)
           yield tokens.sign(
@@ -187,11 +194,18 @@ final class McpOAuth(
             AuthorizationCode(login, pending.clientId, pending.redirectUri, pending.codeChallenge, pending.resource,
               pending.scope, now.getEpochSecond + 60, SignedTokens.randomNonce()),
           )
-        result.fold(
-          message => back("access_denied", message),
-          code => seeOther(appendQuery(pending.redirectUri, ("code" -> code) :: pending.state.map("state" -> _).toList ++ List("iss" -> issuer))),
+        result.foldZIO(
+          message => ZIO.logAnnotate(LogAnnotation("stage", "github_callback"), LogAnnotation("client_id", pending.clientId), LogAnnotation("reason", message))(
+            ZIO.logWarning("MCP sign-in denied"),
+          ).as(back("access_denied", message)),
+          code => ZIO.logInfo(s"MCP sign-in approved for ${pending.clientName}").as(
+            seeOther(appendQuery(pending.redirectUri, ("code" -> code) :: pending.state.map("state" -> _).toList ++ List("iss" -> issuer))),
+          ),
         )
-      case _ => ZIO.succeed(page(Status.BadRequest, "Can't sign in", "That sign-in request isn't valid. Start again from your app."))
+      case other =>
+        ZIO.logAnnotate(LogAnnotation("stage", "github_callback"), LogAnnotation("reason", other.fold("no state")(_.fold(e => s"bad state: $e", _ => ""))))(
+          ZIO.logWarning("MCP sign-in: callback with an invalid state"),
+        ).as(page(Status.BadRequest, "Can't sign in", "That sign-in request isn't valid. Start again from your app."))
 
   // ---- Token endpoint ----
 
@@ -277,6 +291,13 @@ final class McpOAuth(
 
 object McpOAuth:
   type Env = GitHubTokenResolver & UserRepository & AdminConfig
+
+  /** For the app's `GET /callback`: GitHub's return from an MCP sign-in (its state is a signed
+    * pending authorization, `osp_...`) goes on to `/callback/mcp` with the same query.
+    */
+  def forwardGitHubCallback(req: Request): Option[Response] =
+    req.url.queryParams.queryParam("state").filter(_.startsWith(Purpose.Pending.prefix)).map: _ =>
+      Response(Status.SeeOther, Headers(Header.Location(URL(Path.root / "callback" / "mcp", queryParams = req.url.queryParams))))
 
   val AccessTtl: Long = 3600
   private val ConsentCookie = "mcp_consent"

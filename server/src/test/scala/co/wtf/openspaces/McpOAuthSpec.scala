@@ -34,7 +34,10 @@ object McpOAuthSpec extends ZIOSpecDefault:
                  "client_name" -> Json.Str("Metadata Client"),
                  "redirect_uris" -> Json.Arr(Json.Str("http://127.0.0.1:3000/callback")),
                ).toJson)))
-      _     <- (Server.install(OpenSpacesMcp.routes(base, oauth).provideEnvironment(env) ++ cimd) *> ZIO.never)
+      // The app's `/callback`, as far as MCP sign-ins go: GitHub returns there, and it forwards.
+      appCallback = Routes(Method.GET / "callback" -> handler((req: Request) =>
+                      McpOAuth.forwardGitHubCallback(req).getOrElse(Response.status(Status.NotFound))))
+      _     <- (Server.install(OpenSpacesMcp.routes(base, oauth).provideEnvironment(env) ++ cimd ++ appCallback) *> ZIO.never)
                  .provideSome[Scope](Server.defaultWith(_.port(port)))
                  .forkScoped
       _     <- ZIO.serviceWithZIO[Client](_.batched(Request.get(URL.decode(s"$base/.well-known/oauth-authorization-server").toOption.get)))
@@ -67,8 +70,14 @@ object McpOAuthSpec extends ZIOSpecDefault:
                   ))).addHeader(Header.Custom("Cookie", cookie)))
       // A browser repeats a POST on 307/308; the consent answer must be 303 so GitHub gets a GET.
       _        <- ZIO.fail(Exception(s"consent POST answered ${decided.status.code}, not 303")).when(decided.status != Status.SeeOther)
+      // GitHub must be asked to return to the registered `/callback` exactly (no sub-path).
+      _        <- ZIO.fail(Exception(s"GitHub return address isn't $base/callback: ${location(decided)}"))
+                    .when(approve && !location(decided).startsWith(s"$base/callback?"))
       callback <- if !approve then ZIO.succeed(decided) else client.batched(Request.get(url(location(decided))))
-    yield location(callback)
+      // `/callback` forwards an MCP sign-in to `/callback/mcp`, which sends the browser back to the client.
+      finished <- if approve && location(callback).startsWith("/callback/mcp?") then client.batched(Request.get(url(base + location(callback))))
+                  else ZIO.succeed(callback)
+    yield location(finished)
 
   private def form(fields: (String, String)*) = Body.fromURLEncodedForm(Form(fields.map(FormField.simpleField(_, _))*))
 

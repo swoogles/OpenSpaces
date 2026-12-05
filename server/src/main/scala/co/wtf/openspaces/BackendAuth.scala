@@ -183,6 +183,7 @@ case class ApplicationState(
       Method.GET / "callback" ->
 
         handler((req: Request) =>
+          mcp.oauth.McpOAuth.forwardGitHubCallback(req).map(ZIO.succeed(_)).getOrElse(
           ZIO
             .scoped(
               for {
@@ -267,7 +268,7 @@ case class ApplicationState(
                     .getOrElse(throw new Exception("Bad auth error redirect URL"))
                 )
               )
-            },
+            }),
         ),
       RandomActionApi.refreshGet.implement { cookieHeaderOpt =>
         def cookieValue(name: String): Option[String] =
