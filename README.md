@@ -9,6 +9,10 @@ To run this locally:
 
 Production deployment (Fly.io + Neon): see [DEPLOY.md](DEPLOY.md). To move back to Heroku: [ROLLBACK-HEROKU.md](ROLLBACK-HEROKU.md).
 
+Architecture map: `wiremap/` holds a [Wiremap](https://github.com/ghostdogpr/wiremap) model of the
+deployment, kept current with each change (see AGENTS.md). Every pull request gets a comment with
+what it changes in the architecture and a link to view it.
+
 ### MCP server (read-only)
 
 `/mcp` serves an MCP server ([zio-http-mcp](https://github.com/jamesward/zio-http-mcp)) so an
