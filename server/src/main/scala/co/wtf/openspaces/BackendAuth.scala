@@ -56,20 +56,28 @@ object AccessToken:
 
   /** Parse JSON response from GitHub token refresh endpoint */
   def parseJson(json: String): Either[String, AccessToken] =
-    json.fromJson[AccessTokenJson].map(_.toAccessToken)
+    json.fromJson[AccessTokenJson].map(_.toAccessToken).left.map { decodeError =>
+      // GitHub answers a refused code with 200 + {"error": ..., "error_description": ...}.
+      json.fromJson[TokenError].toOption.flatMap(_.reason).getOrElse(decodeError)
+    }
+
+/** GitHub's error shape for the token endpoint. Never contains the secret. */
+case class TokenError(error: Option[String], error_description: Option[String]) derives JsonDecoder:
+  def reason: Option[String] = error.map(e => error_description.fold(e)(d => s"$e: $d"))
 
 /** JSON codec for GitHub OAuth token response */
 case class AccessTokenJson(
   access_token: String,
   expires_in: Option[Int],
-  refresh_token: String,
+  // Only GitHub Apps / OAuth apps with expiring tokens send these; classic OAuth apps don't.
+  refresh_token: Option[String],
   refresh_token_expires_in: Option[Int],
   token_type: Option[String]
 ) derives JsonCodec:
   def toAccessToken: AccessToken = AccessToken(
     accessToken = access_token,
     expiresIn = expires_in.getOrElse(28800),
-    refreshToken = refresh_token,
+    refreshToken = refresh_token.getOrElse("Not found"),
     refreshTokenExpiresIn = refresh_token_expires_in.getOrElse(15811200),
     tokenType = token_type.getOrElse("bearer")
   )
@@ -185,19 +193,28 @@ case class ApplicationState(
                       "No code provided in query parameters",
                     ),
                   )
-                res <- client
-                  .url(
-                    URL
-                      .decode("https://github.com/login/oauth")
-                      .getOrElse(???)
-                      .addQueryParam("client_id", clientId.value)
-                      .addQueryParam("client_secret",
-                                     clientSecret.value,
+                tokenUrl <- ZIO.fromEither(URL.decode("https://github.com/login/oauth/access_token"))
+                tokenBody <- client
+                  .request(
+                    Request
+                      .post(
+                        tokenUrl,
+                        Body.fromURLEncodedForm(
+                          Form(
+                            Chunk(
+                              FormField.simpleField("client_id", clientId.value),
+                              FormField.simpleField("client_secret", clientSecret.value),
+                              FormField.simpleField("code", code),
+                            ) ++ Chunk.fromIterable(appBaseUrl.map(base => FormField.simpleField("redirect_uri", s"$base/callback")))*
+                          ),
+                        ),
                       )
-                      .addQueryParam("code", code),
+                      .addHeader(Header.Accept(MediaType.application.json)),
                   )
-                  .get("/access_token")
-                data <- res.body.asString.map(AccessToken.parse)
+                  .flatMap(_.body.asString)
+                data <- ZIO
+                  .fromEither(AccessToken.parseJson(tokenBody))
+                  .mapError(reason => new Exception(s"GitHub refused the sign-in code: $reason"))
                 // Fetch GitHub username using the access token
                 userRes <- client
                   .addHeader(Header.Authorization.Bearer(data.accessToken))
@@ -212,7 +229,7 @@ case class ApplicationState(
                 userBody <- userRes.body.asString
                 githubUser <- ZIO
                   .fromEither(userBody.fromJson[GitHubUser])
-                  .mapError(e => new Exception(s"Failed to parse GitHub user: $e"))
+                  .mapError(e => new Exception(s"Failed to read GitHub user (HTTP ${userRes.status.code}): $e"))
                 // Upsert user to database (creates if new, updates display name if changed)
                 upsertResult <- userRepository.upsert(
                   githubUser.login,
