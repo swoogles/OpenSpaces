@@ -169,6 +169,8 @@ object McpSpec extends ZIOSpecDefault:
       yield assertTrue(
         field(alice, "result", "isError").contains(Json.Bool(true)),
         field(boss, "result", "structuredContent", "schedule").contains(Json.Bool(true)),
+        // Points the model at the live view, so the user gets to watch.
+        field(boss, "result", "structuredContent", "watch").exists(_.toString.contains("show_schedule")),
         field(unknown, "result", "isError").contains(Json.Bool(true)),
         status == ChaosControl.Status(schedule = true, full = false, hackathon = false),
       )

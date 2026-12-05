@@ -266,11 +266,14 @@ object OpenSpacesMcp:
     on: Boolean,
   ) derives Schema
 
-  case class ChaosStatus(schedule: Boolean, full: Boolean, hackathon: Boolean) derives Schema
+  case class ChaosStatus(schedule: Boolean, full: Boolean, hackathon: Boolean, watch: String) derives Schema
 
   val setChaos =
     McpTool("set_chaos")
-      .description("Admins only: turn the app's chaos modes on or off, to watch the schedule change live (demos, testing).")
+      .description(
+        "Admins only: turn the app's chaos modes on or off, so the schedule changes by itself (demos, testing). " +
+          "To let the user watch the changes, call show_schedule afterwards: it opens the live schedule view.",
+      )
       .annotations(readOnly = OptBool.False, destructive = OptBool.False, idempotent = OptBool.True, openWorld = OptBool.False)
       .handle[co.wtf.openspaces.ChaosControl & AdminConfig, ToolError, ChaosRequest, ChaosStatus]: request =>
         import co.wtf.openspaces.ChaosControl
@@ -281,7 +284,8 @@ object OpenSpacesMcp:
           mode  <- ZIO.fromOption(ChaosControl.Mode.values.find(_.toString.equalsIgnoreCase(request.mode.trim)))
                      .orElseFail(ToolError(s"Unknown mode '${request.mode}': use schedule, full or hackathon."))
           now   <- ZIO.serviceWithZIO[ChaosControl](_.set(mode, request.on))
-        yield ChaosStatus(now.schedule, now.full, now.hackathon)
+        yield ChaosStatus(now.schedule, now.full, now.hackathon,
+          "To watch the changes live, call show_schedule: it opens the schedule as a view that updates in real time.")
 
   val getSchedule =
     readOnlyTool("get_schedule")

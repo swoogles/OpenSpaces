@@ -79,7 +79,9 @@ final class ScheduleApp(baseUrl: String):
       McpTool("show_schedule")
         .description(
           "Show the event schedule: every day's time slots, rooms and scheduled topics, activities and " +
-            "lightning talks. Hosts that render MCP Apps show it as the app's own schedule view.",
+            "lightning talks. Hosts that render MCP Apps show it as the app's own schedule view, live: it " +
+            "updates in real time as the schedule changes (votes, moves, chaos mode). Use this whenever the " +
+            "user wants to see, watch or follow the schedule or its changes.",
         )
         .annotations(readOnly = OptBool.True, destructive = OptBool.False, openWorld = OptBool.False)
         .handle[DiscussionStore & ActivityService & LightningTalkService, Nothing, CallToolResult]:
