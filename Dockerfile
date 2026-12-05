@@ -16,16 +16,33 @@ ENV SBT_OPTS="-Xmx3g -Xss4m"
 # Resolve dependencies in their own layer so source-only changes rebuild faster
 COPY build.sbt ./
 COPY project/build.properties project/plugins.sbt project/*.scala project/
-RUN sbt -batch update
+# Cache mounts survive between builds on the same builder (Fly's remote builder keeps them):
+# downloaded jars, sbt's compiler bridges, and every module's target/ for incremental compiles.
+RUN --mount=type=cache,target=/root/.cache/coursier \
+    --mount=type=cache,target=/root/.sbt \
+    --mount=type=cache,target=/root/.ivy2 \
+    sbt -batch update
 
 COPY . .
 # `stage` also builds the optimized client and service worker (see build.sbt)
-RUN sbt -batch stage
+RUN --mount=type=cache,target=/root/.cache/coursier \
+    --mount=type=cache,target=/root/.sbt \
+    --mount=type=cache,target=/root/.ivy2 \
+    --mount=type=cache,target=/app/target \
+    --mount=type=cache,target=/app/project/target \
+    --mount=type=cache,target=/app/project/project \
+    --mount=type=cache,target=/app/shared_code/js/target \
+    --mount=type=cache,target=/app/shared_code/jvm/target \
+    --mount=type=cache,target=/app/client/target \
+    --mount=type=cache,target=/app/agentview/target \
+    --mount=type=cache,target=/app/serviceworker/target \
+    --mount=type=cache,target=/app/server/target \
+    sbt -batch stage && cp -r server/target/universal/stage /stage
 
 # ---- Runtime ----
 FROM eclipse-temurin:21-jre
 WORKDIR /app
-COPY --from=builder /app/server/target/universal/stage /app
+COPY --from=builder /stage /app
 
 ARG GIT_SHA=dev
 ENV GIT_SHA=${GIT_SHA} \

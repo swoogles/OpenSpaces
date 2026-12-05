@@ -26,6 +26,9 @@ lazy val commonSettings = Seq(
     "dev.zio" %%% "zio-test-sbt" % "2.1.27" % Test,
     "dev.zio" %%% "zio-json" % "1.1.0",
   ),
+  // Nobody reads the Scaladoc, and `stage` would otherwise build it on every deploy (~10 s).
+  Compile / doc / sources := Seq.empty,
+  Compile / packageDoc / publishArtifact := false,
 )
 
 enablePlugins(DockerPlugin)
