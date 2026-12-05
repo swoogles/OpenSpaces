@@ -50,3 +50,4 @@ node_modules
 deploy.env
 /server/src/main/resources/public/agentview.js
 /server/src/main/resources/public/agentview.js.map
+.neon

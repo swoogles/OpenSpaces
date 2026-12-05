@@ -1,7 +1,7 @@
 # Fly.io config for StickyIcky (OpenSpaces). First-time setup: scripts/fly-setup.sh
 # Docs: https://fly.io/docs/reference/configuration/
 
-app = "open-spaces"        # scripts/fly-setup.sh rewrites this if you pick another name
+app = "openspaces"        # scripts/fly-setup.sh rewrites this if you pick another name
 primary_region = "den"     # Denver
 
 [build]
