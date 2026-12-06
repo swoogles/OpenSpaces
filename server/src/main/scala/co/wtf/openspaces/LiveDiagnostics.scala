@@ -59,12 +59,21 @@ final class LiveDiagnostics private (state: Ref[LiveDiagnostics.State]):
   def ticketRefused(channel: WebSocketChannel, reason: String): UIO[Unit] =
     annotated("stage" -> "redeem_ticket", "reason" -> reason)(ZIO.logWarning("WebSocket ticket refused"))
 
-  /** One message went out on `channel`: numbered per socket, and timed for views. */
-  def sent(channel: WebSocketChannel): UIO[Unit] =
+  /** One message went out on `channel`: numbered per socket, and timed for views. `change` is a
+    * message that changes what a view shows (not a keep-alive, Slack counts or a state replacement).
+    */
+  def sent(channel: WebSocketChannel, change: Boolean): UIO[Unit] =
     Clock.instant.flatMap { now =>
       state.update { s =>
         s.sockets.get(channel).fold(s) { socket =>
-          val views = socket.viewId.fold(s.views)(id => s.views.updatedWith(id)(_.map(v => v.copy(sent = v.sent + 1, sentAt = (v.sentAt :+ now.toEpochMilli).takeRight(SentTimes)))))
+          val views = socket.viewId.fold(s.views)(id => s.views.updatedWith(id)(_.map { v =>
+            v.copy(
+              sent = v.sent + 1,
+              sentAt = (v.sentAt :+ now.toEpochMilli).takeRight(SentTimes),
+              changesSent = v.changesSent + (if change then 1 else 0),
+              lastChangeSentAt = if change then Some(now.toEpochMilli) else v.lastChangeSentAt,
+            )
+          }))
           s.copy(sockets = s.sockets + (channel -> socket.copy(sent = socket.sent + 1)), views = views)
         }
       }
@@ -125,16 +134,17 @@ final class LiveDiagnostics private (state: Ref[LiveDiagnostics.State]):
       Clock.instant.flatMap(now => state.update(s => s.copy(mcpEvents = s.mcpEvents.updated(event, (s.mcpEvents.get(event).fold(0L)(_._1) + count, now))))),
     ).unit
 
-  def report(owner: Option[String]): UIO[Report] =
+  def report(owner: Option[String], chaos: Option[ChaosControl.Status] = None): UIO[Report] =
     for
       now <- Clock.instant
       s   <- state.get
     yield
       val views = s.views.values.filter(v => owner.forall(_ == v.owner)).toList.sortBy(_.issuedAt).reverse.take(10)
       Report(
-        views = views.map(v => describe(v, now)),
+        views = views.map(v => describe(v, now, chaos)),
         webAppSockets = s.sockets.values.count(_.viewId.isEmpty),
         mcpEvents = s.mcpEvents.toList.sortBy(_._1).map { case (event, (n, at)) => McpEventCount(event, n, now.getEpochSecond - at.getEpochSecond) },
+        chaos = chaos.fold("unknown")(chaosText),
       )
 
 object LiveDiagnostics:
@@ -149,6 +159,7 @@ object LiveDiagnostics:
     @description("Messages decoded and applied to the view's state.") applied: Long,
     @description("Messages the view couldn't decode.") decodeErrors: Long,
     @description("DOM updates observed after applying messages.") renders: Long,
+    @description("Messages that changed what the view shows (keep-alives and state replacements don't).") changes: Option[Long],
     @description("Milliseconds since the last message arrived, on the view's clock.") lastReceivedAgoMs: Option[Long],
     @description("Milliseconds since the DOM last changed, on the view's clock.") lastRenderAgoMs: Option[Long],
     @description("The latest change, as shown.") lastChange: Option[String],
@@ -166,6 +177,8 @@ object LiveDiagnostics:
     closeReason: Option[String] = None,
     sent: Long = 0,
     sentAt: Vector[Long] = Vector.empty,
+    changesSent: Long = 0,
+    lastChangeSentAt: Option[Long] = None,
     report: Option[ViewReport] = None,
     reportedAt: Option[Instant] = None,
     reports: Long = 0,
@@ -187,9 +200,12 @@ object LiveDiagnostics:
     host: String,
     issuedSecondsAgo: Long,
     socket: String,
-    serverSent: Long,
+    @description("All messages the server sent this view's socket, keep-alives and initial state included.") serverSent: Long,
+    @description("Of those, schedule changes: what the view should visibly update for.") serverChangesSent: Long,
+    serverLastChangeSecondsAgo: Option[Long],
     viewReceived: Option[Long],
     viewApplied: Option[Long],
+    viewChanges: Option[Long],
     viewRendered: Option[Long],
     decodeErrors: Option[Long],
     deliveryLagMs: Option[Long],
@@ -209,7 +225,12 @@ object LiveDiagnostics:
     webAppSockets: Int,
     @description("MCP events emitted to agents (topic.schedule_changed, ...): a separate channel from the views' WebSocket updates.")
     mcpEvents: List[McpEventCount],
+    @description("Chaos modes right now. They reset to off on every deploy.")
+    chaos: String,
   ) derives Schema
+
+  def chaosText(c: ChaosControl.Status): String =
+    s"schedule ${if c.schedule then "on" else "off"}, full ${if c.full then "on" else "off"}, hackathon ${if c.hackathon then "on" else "off"}"
 
   /** Server send time of the view's last received message, against when the view says it got it. */
   private[openspaces] def lagMs(v: View, now: Instant): Option[Long] =
@@ -222,7 +243,7 @@ object LiveDiagnostics:
       sentMs <- v.sentAt.lift(i)
     yield math.max(0L, at.toEpochMilli - ago - sentMs)
 
-  private[openspaces] def describe(v: View, now: Instant): ViewStatus =
+  private[openspaces] def describe(v: View, now: Instant, chaos: Option[ChaosControl.Status] = None): ViewStatus =
     val secs = (i: Instant) => now.getEpochSecond - i.getEpochSecond
     val r = v.report
     val socket = (v.connectedAt, v.closedAt) match
@@ -236,8 +257,11 @@ object LiveDiagnostics:
       issuedSecondsAgo = secs(v.issuedAt),
       socket = socket,
       serverSent = v.sent,
+      serverChangesSent = v.changesSent,
+      serverLastChangeSecondsAgo = v.lastChangeSentAt.map(ms => (now.toEpochMilli - ms) / 1000),
       viewReceived = r.map(_.received),
       viewApplied = r.map(_.applied),
+      viewChanges = r.flatMap(_.changes),
       viewRendered = r.map(_.renders),
       decodeErrors = r.map(_.decodeErrors),
       deliveryLagMs = lagMs(v, now),
@@ -245,21 +269,25 @@ object LiveDiagnostics:
       lastRenderSecondsAgo = for { at <- v.reportedAt; ago <- r.flatMap(_.lastRenderAgoMs) } yield secs(at) + ago / 1000,
       lastChange = r.flatMap(_.lastChange),
       viewError = r.flatMap(_.error),
-      verdict = verdict(v, now),
+      verdict = verdict(v, now, chaos),
     )
 
-  /** One line an agent can act on. "LIVE" only when the server sent updates recently AND the view
-    * says it received and rendered them.
+  /** One line an agent can act on. "LIVE" only when the server sent schedule changes recently
+    * AND the view says it rendered after them. Keep-alives and state replacements are not changes.
     */
-  private[openspaces] def verdict(v: View, now: Instant): String =
+  private[openspaces] def verdict(v: View, now: Instant, chaos: Option[ChaosControl.Status] = None): String =
     val reportAge = v.reportedAt.map(at => now.getEpochSecond - at.getEpochSecond)
-    val lastSendAge = v.sentAt.lastOption.map(ms => (now.toEpochMilli - ms) / 1000)
+    val changeAge = v.lastChangeSentAt.map(ms => (now.toEpochMilli - ms) / 1000)
+    val idleHint = chaos match
+      case Some(c) if !(c.schedule || c.full || c.hackathon) => " Chaos is off (it resets on every deploy): turn it on with set_chaos to test."
+      case Some(c) => s" Chaos is on (${chaosText(c)}), but it made no change: are there topics to move?"
+      case None => " Turn on chaos (set_chaos) to test live updates."
     (v.connectedAt, v.closedAt, v.report) match
       case (None, _, Some(r)) if r.error.isDefined => s"NOT CONNECTED: the view couldn't open the WebSocket (${r.error.get})."
       case (None, _, _) if now.getEpochSecond - v.issuedAt.getEpochSecond > 15 =>
         "NOT CONNECTED: the view got a ticket but never opened the WebSocket. Blocked by the host (CSP connect-src) or the network?"
       case (None, _, _)                    => "CONNECTING: ticket issued moments ago."
-      case (Some(_), Some(_), _)           => s"DISCONNECTED: ${v.closeReason.getOrElse("socket closed")}. A view still on screen reconnects with a new ticket."
+      case (Some(_), Some(_), _)           => s"DISCONNECTED: ${v.closeReason.getOrElse("socket closed")}. A view still on screen reconnects with a new ticket; hosts also drop views they unmount."
       case (Some(_), None, None)           => "CONNECTED, but the view hasn't reported yet: it may not be running (no report_view_status calls)."
       case (Some(_), None, Some(_)) if reportAge.exists(_ > 20) =>
         s"CONNECTED, but the view's last report was ${reportAge.get} s ago: it may be off screen or closed by the host."
@@ -267,12 +295,13 @@ object LiveDiagnostics:
         s"BEHIND: server sent ${v.sent} messages, the view has received ${r.received}."
       case (Some(_), None, Some(r)) if r.decodeErrors > 0 =>
         s"DEGRADED: the view couldn't decode ${r.decodeErrors} of ${r.received} messages."
-      case (Some(_), None, Some(r)) if lastSendAge.exists(_ <= 30) && r.renders > 0 && r.lastRenderAgoMs.exists(_ <= 30000) =>
-        s"LIVE: ${r.received} messages delivered (server sent ${v.sent}), ${r.renders} renders, last render ${r.lastRenderAgoMs.get / 1000} s before its last report."
-      case (Some(_), None, Some(r)) if lastSendAge.exists(_ <= 30) =>
-        s"RECEIVING, NOT RENDERING: the view received ${r.received} messages but its DOM hasn't changed recently."
+      case (Some(_), None, Some(r)) if !changeAge.exists(_ <= 30) =>
+        s"CONNECTED, idle: no schedule changes sent in the last ${changeAge.fold("while (none since it connected)")(a => s"$a s")}; " +
+          s"the ${r.received} messages it received were initial state and keep-alives, which don't re-render.$idleHint"
+      case (Some(_), None, Some(r)) if r.renders > 0 && r.lastRenderAgoMs.exists(_ <= 30000) =>
+        s"LIVE: server sent ${v.changesSent} changes, the view applied ${r.changes.fold(r.applied)(identity)} and re-rendered ${r.renders} times, last ${r.lastRenderAgoMs.get / 1000} s before its last report."
       case (Some(_), None, Some(r)) =>
-        s"CONNECTED, idle: ${r.received} messages received; nothing sent in the last ${lastSendAge.fold("while")(s => s"$s s")}. Turn on chaos (set_chaos) to test live updates."
+        s"RECEIVING, NOT RENDERING: server sent ${v.changesSent} changes (last ${changeAge.get} s ago) and the view received them, but its DOM hasn't changed in 30 s."
 
   val global: LiveDiagnostics =
     Unsafe.unsafe(implicit unsafe => LiveDiagnostics(Ref.unsafe.make(State())))

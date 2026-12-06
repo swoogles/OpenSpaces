@@ -198,12 +198,17 @@ final class ScheduleApp(baseUrl: String):
         "Check whether the user's OpenSpaces views (show_schedule, show_latest_update) are receiving live updates " +
           "and rendering them, independently of the view: for each view, what the server sent on its WebSocket " +
           "and what the view reports it received, applied and rendered, with delivery lag and a one-line " +
-          "verdict (LIVE, CONNECTED idle, NOT CONNECTED, DISCONNECTED, BEHIND, ...). Also counts MCP events " +
+          "verdict (LIVE, CONNECTED idle, NOT CONNECTED, DISCONNECTED, BEHIND, ...), and whether chaos is on. " +
+          "Hosts re-mount earlier views in a conversation, so several views may be listed. Also counts MCP events " +
           "emitted to agents, which are a separate channel. To test: set_chaos, open a view, wait ~20 s, call this.",
       )
       .annotations(readOnly = OptBool.True, destructive = OptBool.False, openWorld = OptBool.False)
-      .handle[Any, Nothing, LiveDiagnostics.Report]:
-        OpenSpacesMcp.caller.get.flatMap(you => LiveDiagnostics.global.report(you.map(_.unwrap)))
+      .handle[co.wtf.openspaces.ChaosControl, Nothing, LiveDiagnostics.Report]:
+        for
+          you   <- OpenSpacesMcp.caller.get
+          chaos <- ZIO.serviceWithZIO[co.wtf.openspaces.ChaosControl](_.status)
+          r     <- LiveDiagnostics.global.report(you.map(_.unwrap), Some(chaos))
+        yield r
 
 object ScheduleApp:
   /** What `live_ticket` returns: the ticket and the socket to present it on. */

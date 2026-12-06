@@ -80,7 +80,9 @@ final class LiveLink(bridge: HostBridge, viewKind: String, onMessage: (Long, Web
             event.data.toString.fromJson[WebSocketMessageFromServer] match
               case Right(message) =>
                 stats.update(s => s.copy(applied = s.applied + 1))
-                if onMessage(index, message) then renderPending = true
+                if onMessage(index, message) then
+                  renderPending = true
+                  stats.update(s => s.copy(changes = s.changes + 1))
               case Left(error) =>
                 lastError = Some(s"couldn't decode message $index: ${error.take(120)}")
                 stats.update(s => s.copy(decodeErrors = s.decodeErrors + 1))
@@ -109,6 +111,7 @@ final class LiveLink(bridge: HostBridge, viewKind: String, onMessage: (Long, Web
           "applied" -> Json.Num(s.applied),
           "decodeErrors" -> Json.Num(s.decodeErrors),
           "renders" -> Json.Num(s.renders),
+          "changes" -> Json.Num(s.changes),
         ) ++ lastReceivedAt.map(at => "lastReceivedAgoMs" -> Json.Num((now - at).toLong)) ++
           lastRenderAt.map(at => "lastRenderAgoMs" -> Json.Num((now - at).toLong)) ++
           lastChange.map(c => "lastChange" -> Json.Str(c)) ++
@@ -143,9 +146,9 @@ object LiveLink:
     case Live
     case Reconnecting(reason: String)
 
-  final case class Stats(received: Long = 0, applied: Long = 0, renders: Long = 0, decodeErrors: Long = 0, serverSent: Option[Long] = None)
+  final case class Stats(received: Long = 0, applied: Long = 0, changes: Long = 0, renders: Long = 0, decodeErrors: Long = 0, serverSent: Option[Long] = None)
 
   /** One line of numbers for the view's footer. */
   def statsLine(s: Stats): String =
-    s"Received ${s.received} · rendered ${s.renders}" + s.serverSent.fold("")(n => s" · server had sent $n at last check") +
+    s"Received ${s.received} · ${s.changes} changes · rendered ${s.renders}" + s.serverSent.fold("")(n => s" · server had sent $n at last check") +
       (if s.decodeErrors > 0 then s" · ${s.decodeErrors} unreadable" else "")

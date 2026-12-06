@@ -10,9 +10,10 @@ object LiveDiagnosticsSpec extends ZIOSpecDefault:
   private val now = Instant.parse("2026-12-05T23:30:00Z")
   private val ms = now.toEpochMilli
   private def view(sent: Long = 0, sentAt: Vector[Long] = Vector.empty) =
-    View("view-1", "latest", "alice", "openai-mcp/1.0.0", now.minusSeconds(60), connectedAt = Some(now.minusSeconds(58)), sent = sent, sentAt = sentAt)
+    View("view-1", "latest", "alice", "openai-mcp/1.0.0", now.minusSeconds(60), connectedAt = Some(now.minusSeconds(58)), sent = sent, sentAt = sentAt,
+      changesSent = math.max(0, sent - 6), lastChangeSentAt = sentAt.lastOption.filter(_ => sent > 6))
   private def report(received: Long, renders: Long, renderAgo: Long = 1000, error: Option[String] = None) =
-    ViewReport("view-1", "live", received, received, 0, renders, Some(500), Some(renderAgo), Some("#9: Moved"), error)
+    ViewReport("view-1", "live", received, received, 0, renders, Some(renders), Some(500), Some(renderAgo), Some("#9: Moved"), error)
 
   def spec = suite("LiveDiagnostics verdicts")(
     test("never connected after 15 s: blocked by CSP or network") {
@@ -35,6 +36,12 @@ object LiveDiagnosticsSpec extends ZIOSpecDefault:
     test("no recent sends: idle, with a hint to turn on chaos") {
       val v = view(sent = 5, sentAt = Vector.fill(5)(ms - 120000)).copy(report = Some(report(5, 1)), reportedAt = Some(now))
       assertTrue(LiveDiagnostics.verdict(v, now).contains("set_chaos"))
+    },
+    test("only keep-alives recently (no changes): idle, not 'not rendering', and says chaos is off") {
+      // 6 initial state messages plus keep-alives: messages flow, but nothing should re-render.
+      val v = view(sent = 8, sentAt = Vector.fill(8)(ms - 5000)).copy(changesSent = 0, lastChangeSentAt = None, report = Some(report(8, 0, renderAgo = 0)), reportedAt = Some(now))
+      val said = LiveDiagnostics.verdict(v, now, Some(ChaosControl.Status(schedule = false, full = false, hackathon = false)))
+      assertTrue(said.startsWith("CONNECTED, idle"), said.contains("Chaos is off"))
     },
     test("socket closed: DISCONNECTED with the reason") {
       val v = view().copy(closedAt = Some(now), closeReason = Some("connection dropped"))
