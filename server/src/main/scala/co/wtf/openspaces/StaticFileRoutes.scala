@@ -26,6 +26,13 @@ object StaticFileRoutes:
     val hash = sha256Hex(resourceBytes(s"public/$path")).take(16)
     s"/$path?v=$hash"
 
+  /** `path?v=<content hash>`, relative, for pages that resolve against a `<base href>` (the MCP
+    * Apps views): a new build gets a new URL, so a host's frame can't keep running an old bundle.
+    * The plain path when the file isn't built (tests that skip the JS build).
+    */
+  def versioned(path: String): String =
+    scala.util.Try(sha256Hex(resourceBytes(s"public/$path")).take(16)).fold(_ => path, hash => s"$path?v=$hash")
+
   private val stylesUrl = immutableAssetUrl("styles.css")
   private val clientJsUrl = immutableAssetUrl("client-fastopt.js")
 

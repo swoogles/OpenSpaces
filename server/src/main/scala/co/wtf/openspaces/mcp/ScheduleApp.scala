@@ -1,6 +1,6 @@
 package co.wtf.openspaces.mcp
 
-import co.wtf.openspaces.{LiveDiagnostics, Person, RoomSlot, ScheduleSnapshot}
+import co.wtf.openspaces.{LiveDiagnostics, Person, RoomSlot, ScheduleSnapshot, StaticFileRoutes}
 import co.wtf.openspaces.activities.ActivityService
 import co.wtf.openspaces.auth.AuthenticatedTicketService
 import co.wtf.openspaces.discussions.DiscussionStore
@@ -55,7 +55,7 @@ final class ScheduleApp(baseUrl: String):
        |<meta name="viewport" content="width=device-width, initial-scale=1">
        |<base href="$base/">
        |<title>$title</title>
-       |<link rel="stylesheet" href="styles.css">
+       |<link rel="stylesheet" href="${StaticFileRoutes.versioned("styles.css")}">
        |<style>
        |  .AgentView-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px; }
        |  .AgentView-title { font-weight: 700; font-size: 1.1rem; }
@@ -81,7 +81,7 @@ final class ScheduleApp(baseUrl: String):
        |</head>
        |<body data-view="$viewName">
        |<div id="app"></div>
-       |<script src="agentview.js"></script>
+       |<script src="${StaticFileRoutes.versioned("agentview.js")}"></script>
        |</body>
        |</html>
        |""".stripMargin

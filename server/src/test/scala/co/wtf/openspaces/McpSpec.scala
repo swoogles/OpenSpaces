@@ -143,8 +143,9 @@ object McpSpec extends ZIOSpecDefault:
         assertTrue(
           item.flatMap(i => field(i, "mimeType")).contains(Json.Str("text/html;profile=mcp-app")),
           html.contains("<base href=\"https://openspaces.test/\">"),
-          html.contains("<script src=\"agentview.js\"></script>"),
-          html.contains("href=\"styles.css\""),
+          // Versioned by content, so a host's frame can't keep running an old bundle.
+          "<script src=\"agentview\\.js\\?v=[0-9a-f]{16}\"></script>".r.findFirstIn(html).isDefined,
+          "href=\"styles\\.css\\?v=[0-9a-f]{16}\"".r.findFirstIn(html).isDefined,
           domains.contains(Json.Str("https://openspaces.test")),
           item.flatMap(i => field(i, "_meta", "ui", "csp", "connectDomains")).contains(Json.Arr(Json.Str("wss://openspaces.test"))),
         )
