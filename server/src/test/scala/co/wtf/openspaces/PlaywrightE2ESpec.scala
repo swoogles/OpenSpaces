@@ -373,6 +373,33 @@ object PlaywrightE2ESpec extends ZIOSpecDefault:
       }
       }
     },
+    test("the header's 🤖 button opens how to use OpenSpaces in Claude or ChatGPT, with the connector address") {
+      withPage { page =>
+        for
+          _       <- authenticate(page, "e2e-ai-connect-user")
+          _       <- goToApp(page)
+          _       <- waitForElement(page, ".BottomNav", 15.seconds)
+          // The test server doesn't serve /api/auth/status, so the client shows every user the
+          // pending-access banner, which covers the header in production only for pending users.
+          _       <- ZIO.attemptBlocking(page.addStyleTag(new Page.AddStyleTagOptions().setContent(".PendingApprovalBanner { display: none !important; }")))
+          _       <- clickElement(page, ".ai-connect-toggle")
+          _       <- waitForElement(page, ".AiConnect--open", 5.seconds)
+          claude  <- ZIO.attemptBlocking { page.waitForTimeout(400); page.locator(".AiConnect .CreateSheet-content").innerText() }
+          _       <- ZIO.attemptBlocking(page.screenshot(new Page.ScreenshotOptions().setPath(java.nio.file.Paths.get("target/ai-connect-claude.png"))))
+          _       <- clickElement(page, ".AiConnect-tab:has-text('ChatGPT')")
+          chatgpt <- ZIO.attemptBlocking(page.locator(".AiConnect-steps").innerText())
+          _       <- ZIO.attemptBlocking(page.screenshot(new Page.ScreenshotOptions().setPath(java.nio.file.Paths.get("target/ai-connect-chatgpt.png"))))
+          _       <- clickElement(page, ".AiConnect .CreateSheet-closeBtn")
+          closed  <- ZIO.attemptBlocking { page.waitForTimeout(400); page.locator(".AiConnect--open").count() }
+        yield assertTrue(
+          claude.contains(s"$baseUrl/mcp"),
+          claude.contains("Add custom connector"),
+          claude.contains("Show me the latest update"),
+          chatgpt.contains("Developer mode"),
+          closed == 0,
+        )
+      }
+    },
     test("server starts and serves index.html") {
       withPage { page =>
         for

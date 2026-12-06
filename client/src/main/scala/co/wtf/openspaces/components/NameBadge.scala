@@ -53,6 +53,8 @@ object NameBadge:
               dom.window.alert("Location services are not available in this browser.")
           },
         ),
+        // Use OpenSpaces from Claude or ChatGPT
+        AiConnectSheet.button(),
         // Sound toggle button
         button(
           cls := "sound-toggle",

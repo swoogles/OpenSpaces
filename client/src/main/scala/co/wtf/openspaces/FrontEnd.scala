@@ -13,7 +13,7 @@ import co.wtf.openspaces.hackathon.*
 
 // Import extracted utilities
 import co.wtf.openspaces.util.{SlotPositionTracker, SwapAnimationState, MenuPositioning, ScrollPreserver}
-import co.wtf.openspaces.components.{AdminControls, CreateSheet, ErrorBanner, ViewToggle, NameBadge, AdminModeToggle, LoadingPreviewToggle, Menu, UnscheduledDiscussionsMenu, ActiveDiscussionActionMenu, ScheduleView, LinearScheduleView, ReplayView, AppView, PendingApprovalBanner, UserManagementView}
+import co.wtf.openspaces.components.{AdminControls, AiConnectSheet, CreateSheet, ErrorBanner, ViewToggle, NameBadge, AdminModeToggle, LoadingPreviewToggle, Menu, UnscheduledDiscussionsMenu, ActiveDiscussionActionMenu, ScheduleView, LinearScheduleView, ReplayView, AppView, PendingApprovalBanner, UserManagementView}
 import co.wtf.openspaces.components.schedule.CalendarDayView
 import co.wtf.openspaces.components.discussions.DiscussionSubview
 import co.wtf.openspaces.components.discussions.TopicSubmission
@@ -719,6 +719,8 @@ object FrontEnd extends ZIOAppDefault{
             hackathonProjectState,
             connectionStatus,
           ),
+          // How to connect Claude or ChatGPT (opened from the header's 🤖 button)
+          AiConnectSheet(),
         )
       } else {
         // Login screen - shown when user is not authenticated

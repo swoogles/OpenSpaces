@@ -17,7 +17,7 @@
     
     --color-white: #ffffff;
     --color-bg-page: #f4f8fc;
-    --color-bg-surface: #edf2f7;
+    --color-bg-surface: var(--color-bg-surface);
     --color-bg-elevated: #f8fbff;
     --color-bg-dark: #0f172a;
     
@@ -3537,4 +3537,134 @@ button {
 
 .LocationPopup a:hover {
     text-decoration: underline;
+}
+
+/* ============================================
+   AiConnect - use OpenSpaces from Claude or ChatGPT
+   (sheet chrome comes from CreateSheet)
+   ============================================ */
+
+.ai-connect-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: var(--pad-0);
+    border: none;
+    background: transparent;
+    font-size: 18px;
+    line-height: 1;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+}
+
+.ai-connect-toggle:active {
+    transform: scale(0.9);
+}
+
+.AiConnect .CreateSheet-content {
+    text-align: left;
+}
+
+.AiConnect-intro {
+    margin: 0 0 var(--pad-md);
+    color: var(--color-text-muted);
+    font-size: 0.95rem;
+}
+
+.AiConnect-address {
+    display: flex;
+    gap: 8px;
+    align-items: stretch;
+    margin-bottom: var(--pad-md);
+}
+
+.AiConnect-url {
+    flex: 1;
+    min-width: 0;
+    padding: 10px 12px;
+    border-radius: var(--radius-md);
+    background: var(--color-bg-surface);
+    font-size: 0.9rem;
+    overflow-wrap: anywhere;
+    user-select: all;
+}
+
+.AiConnect-copy {
+    flex: none;
+    padding: 0 14px;
+    border: none;
+    border-radius: var(--radius-md);
+    background: var(--color-primary);
+    color: #fff;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.AiConnect-tabs {
+    display: flex;
+    gap: 4px;
+    padding: 4px;
+    border-radius: var(--radius-full);
+    background: var(--color-bg-surface);
+    margin-bottom: var(--pad-md);
+}
+
+.AiConnect-tab {
+    flex: 1;
+    padding: 8px 0;
+    border: none;
+    border-radius: var(--radius-full);
+    background: transparent;
+    font-weight: 600;
+    color: var(--color-text-muted);
+    cursor: pointer;
+}
+
+.AiConnect-tab--active {
+    background: var(--color-white);
+    color: var(--color-text);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+.AiConnect-steps {
+    margin: 0 0 var(--pad-lg);
+    padding-left: 1.4em;
+    line-height: 1.45;
+}
+
+.AiConnect-steps li {
+    margin-bottom: 8px;
+}
+
+.AiConnect-tryLabel {
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--color-text-subtle);
+    margin-bottom: 8px;
+}
+
+.AiConnect-command {
+    padding: 10px 12px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--color-border);
+    margin-bottom: 8px;
+}
+
+.AiConnect-command--featured {
+    border-color: #eab308;
+    background: rgba(250, 204, 21, 0.15);
+}
+
+.AiConnect-prompt {
+    font-weight: 600;
+}
+
+.AiConnect-what {
+    font-size: 0.85rem;
+    color: var(--color-text-muted);
+    margin-top: 2px;
 }
